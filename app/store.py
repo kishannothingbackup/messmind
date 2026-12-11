@@ -114,6 +114,11 @@ def _database_url() -> str:
     # space/newline, which breaks libpq parsing entirely.
     url = os.environ.get("DATABASE_URL", "").strip()
     if url:
+        # SQLAlchemy 2.1 changed the bare postgresql:// dialect from
+        # psycopg2 to psycopg (v3), which we do not install. Pin the
+        # driver explicitly so a resolver upgrade cannot break the store.
+        if url.startswith("postgresql://"):
+            url = "postgresql+psycopg2://" + url[len("postgresql://"):]
         return url
     return "sqlite:///./messmind.db"
 
