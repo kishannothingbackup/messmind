@@ -173,6 +173,12 @@
   .msg.ai{background:var(--surface2);border:1px solid var(--line);border-bottom-left-radius:6px;align-self:flex-start}
   .msg.me{background:var(--accent);color:var(--accent-ink);border-bottom-right-radius:6px;align-self:flex-end}
   .msg .pickline{display:block;margin-top:8px;font-weight:800}
+  .msg.typing{display:inline-flex;gap:5px;align-items:center;padding:16px 18px}
+  .msg.typing i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:typingBounce 1.2s infinite}
+  .msg.typing i:nth-child(2){animation-delay:.15s}
+  .msg.typing i:nth-child(3){animation-delay:.3s}
+  @keyframes typingBounce{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-4px);opacity:1}}
+  .msg.failed{border-color:var(--danger);color:var(--danger)}
   .chips{display:flex;flex-wrap:wrap;gap:8px;padding:10px 20px 0}
   .chips button{border:1px solid var(--line);background:var(--surface2);color:var(--ink);border-radius:999px;
     padding:0 14px;font-size:.86rem;font-weight:700;min-height:40px;text-align:left}
@@ -181,6 +187,7 @@
   .chat-form input{flex:1;min-width:0;min-height:54px;border:1.5px solid var(--accent);border-radius:14px;padding:0 16px;background:var(--surface2);color:var(--ink);font-size:1rem}
   .chat-form button{background:var(--accent);color:var(--accent-ink);border:0;border-radius:14px;padding:0 24px;font-weight:800;min-height:54px}
   .chat-form button:hover{background:var(--accent-hover)}
+  .chat-form button:disabled,.chat-form input:disabled,.chips button:disabled{opacity:.55;cursor:wait}
 
   .logs-toggle{margin-top:38px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
   .logs-toggle button{border:1.5px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:0 20px;font-weight:800;min-height:48px}
@@ -337,7 +344,8 @@ const FALLBACK={"live":{"meal":"dinner","at":"2026-12-11T19:46:22.108492","is_ne
 
 var state = {
   scenario: "live", data: null, week: null, current: null, alternatives: [],
-  skipped: {}, committed: null, source: "connecting", greeted: false
+  skipped: {}, committed: null, source: "connecting", greeted: false,
+  chatHistory: [], chatBusy: false, healthSeq: 0
 };
 
 function $(id){ return document.getElementById(id); }
@@ -377,13 +385,31 @@ function loadScenario(name){
   });
   fetchJSON(API + "/api/week").then(function(w){ state.week = w; renderLogs(); })
     .catch(function(){ if (!state.week){ state.week = FALLBACK.week; renderLogs(); } });
-  fetchJSON(API + "/api/health", 8000).then(function(h){
-    setStatus(h && h.ok, h && h.ok ? "Backend live" : "Backend unreachable");
-  }).catch(function(){ setStatus(false, "Showing snapshot"); });
+  checkHealth();
 }
 function setStatus(live, text){
   $("statusPill").classList.toggle("live", !!live);
   $("statusText").textContent = text;
+}
+function checkHealth(){
+  var seq = ++state.healthSeq;
+  function attempt(isRetry){
+    fetchJSON(API + "/api/health", 8000).then(function(h){
+      if (seq !== state.healthSeq) return;
+      if (h && h.ok){ setStatus(true, "Backend live"); return; }
+      retryOrSnapshot(isRetry);
+    }).catch(function(){
+      if (seq !== state.healthSeq) return;
+      retryOrSnapshot(isRetry);
+    });
+  }
+  function retryOrSnapshot(isRetry){
+    /* A cold start can blow the 8s timeout on a healthy backend, so give it
+       one more try after a few seconds before claiming snapshot mode. */
+    if (!isRetry){ setTimeout(function(){ if (seq === state.healthSeq) attempt(true); }, 3000); return; }
+    setStatus(false, "Showing snapshot");
+  }
+  attempt(false);
 }
 function applyData(d){
   state.data = d;
@@ -561,108 +587,80 @@ function addMsg(text, who){
   return div;
 }
 function aiSay(text){ addMsg(text, "ai"); }
-function pool(){ return [state.current].concat(state.alternatives).filter(Boolean); }
-function cheapest(){ return pool().slice().sort(function(a,b){ return a.landed_cost - b.landed_cost; })[0]; }
 
+function setChatBusy(busy){
+  state.chatBusy = busy;
+  $("chatInput").disabled = busy;
+  $("chatForm").querySelector("button[type=submit]").disabled = busy;
+  $("chipRow").querySelectorAll("button").forEach(function(b){ b.disabled = busy; });
+}
+function showTyping(){
+  var div = document.createElement("div");
+  div.className = "msg ai typing";
+  div.setAttribute("role", "status");
+  div.setAttribute("aria-label", "MessMind is thinking");
+  div.innerHTML = "<i></i><i></i><i></i>";
+  $("chatLog").appendChild(div);
+  $("chatLog").scrollTop = $("chatLog").scrollHeight;
+  return div;
+}
+function postChat(body){
+  return new Promise(function(resolve, reject){
+    var ctl = ("AbortController" in window) ? new AbortController() : null;
+    var t = setTimeout(function(){
+      if (ctl) ctl.abort();
+      reject(new Error("timeout"));
+    }, 30000);
+    var opts = {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body)
+    };
+    if (ctl) opts.signal = ctl.signal;
+    fetch(API + "/api/chat", opts).then(function(r){
+      if (!r.ok){ var e = new Error("http " + r.status); e.status = r.status; throw e; }
+      return r.json();
+    }).then(function(v){ clearTimeout(t); resolve(v); },
+            function(err){ clearTimeout(t); reject(err); });
+  });
+}
 function handleChat(raw){
-  var msg = raw.trim(); if (!msg) return;
+  var msg = raw.trim();
+  if (!msg || state.chatBusy) return;
   addMsg(msg, "me");
-  var t = msg.toLowerCase().replace(/[\u2018\u2019]/g, "'");
-  var d = state.data, b = d.budget, cur = state.current;
-
-  var wantsSave = /(movie|film|later|save|saving|budget|cheaper|cheap|less money|tight)/.test(t);
-  var wantsSkip = /(don'?t feel|not feeling|skip|bored|something else|other option|different|change|nah|nope|tired of)/.test(t);
-
-  if (/(reset|start over|original)/.test(t)){
-    loadScenario(state.scenario);
-    aiSay("Reset to the engine\u2019s original pick for this scenario.");
-    return;
+  var body = {message: msg, history: state.chatHistory.slice(-6)};
+  if (state.scenario !== "live") body.scenario = state.scenario;
+  var hadFocus = document.activeElement === $("chatInput");
+  setChatBusy(true);
+  var typing = showTyping();
+  function done(){
+    typing.remove();
+    setChatBusy(false);
+    if (hadFocus) $("chatInput").focus();
   }
-  if (wantsSkip && !wantsSave){ skipCurrent(); return; }
-  if (wantsSave){
-    var cheap = cheapest();
-    var held = Math.max(0, b.meal_cap - cheap.landed_cost);
-    var plan = /(movie|film)/.test(t) ? "the movie" : "later";
-    if (keyOf(cheap) !== keyOf(cur)) promote(cheap, false);
-    aiSay("Got it — keeping money aside for " + plan + ". The cheapest real option that still fits the rules is " +
-      cheap.dish + " at " + cheap.shop_name + " for " + inr(cheap.landed_cost) + " a head. " +
-      (held > 0 ? "That spends " + inr(held) + " less than your " + inr(b.meal_cap) + " meal cap, so that money stays untouched. "
-                : "That is already as low as it gets. ") +
-      "You have " + inr(b.money_left) + " left for " + b.days_left + " days, so " + plan + " money is safe.");
-    return;
+  function fail(){
+    done();
+    addMsg("AI couldn\u2019t be reached \u2014 try again.", "ai").classList.add("failed");
   }
-  var dishWords = ["biryani","biriyani","shawarma","dosa","chapati","chicken","paneer","egg","beef","mutton","noodles","roll","meals","rice","alfaham"];
-  var word = dishWords.filter(function(w){ return t.indexOf(w) !== -1; })[0];
-  if (word){
-    var norm = word === "biriyani" ? "biryani" : word;
-    var match = state.alternatives.filter(function(a){
-      return (a.dish || "").toLowerCase().replace("biriyani","biryani").indexOf(norm) !== -1; })[0];
-    if (match){
-      promote(match, false);
-      aiSay("Switched to " + match.dish + " at " + match.shop_name + " — " + inr(match.landed_cost) +
-        " a head, inside your " + inr(b.meal_cap) + " cap.");
-      return;
-    }
-    if ((cur.dish || "").toLowerCase().replace("biriyani","biryani").indexOf(norm) !== -1){
-      aiSay("That is already the pick: " + cur.dish + " at " + cur.shop_name + ", " + inr(cur.landed_cost) + " a head.");
-      return;
-    }
-    var blocked = (d.blocked || []).filter(function(x){
-      return (x.dish || "").toLowerCase().replace("biriyani","biryani").indexOf(norm) !== -1; })[0];
-    if (blocked){
-      aiSay(blocked.dish + " at " + blocked.shop_name + " is blocked right now: " + clean(blocked.why) +
-        ". The current pick, " + cur.dish + " at " + inr(cur.landed_cost) + ", is what fits.");
-      return;
-    }
-    aiSay("Nothing with " + word + " is on the menu options I can see for this meal. The pick stays " +
-      cur.dish + " at " + cur.shop_name + ".");
-    return;
+  function attempt(isRetry){
+    postChat(body).then(function(res){
+      if (!res || typeof res.reply !== "string" || !res.reply.trim()){ fail(); return; }
+      done();
+      aiSay(clean(res.reply));
+      state.chatHistory.push({role: "user", text: msg}, {role: "assistant", text: res.reply});
+      state.chatHistory = state.chatHistory.slice(-12);
+      if (res.decision && res.decision.recommendation){
+        state.skipped = {}; state.committed = null; state.source = "live";
+        applyData(Object.assign({}, state.data, res.decision));
+        renderHero(true);
+      }
+    }).catch(function(err){
+      var retryable = err && (err.message === "timeout" || err.status === 502);
+      if (retryable && !isRetry){ attempt(true); return; }
+      fail();
+    });
   }
-  if (/(veg)/.test(t) && !/non/.test(t)){
-    var veg = state.alternatives.filter(function(a){
-      return (a.reasons || []).join(" ").toLowerCase().indexOf("veg") !== -1; })[0];
-    if (veg){ promote(veg, false);
-      aiSay("Switched to the veg option: " + veg.dish + " at " + veg.shop_name + ", " + inr(veg.landed_cost) + " a head.");
-    } else {
-      aiSay("The current pick already works for a veg group — non-veg dishes are blocked because someone in the group is veg. It stays " +
-        cur.dish + " at " + cur.shop_name + ".");
-    }
-    return;
-  }
-  if (/(near|close|fast|quick|hurry|rush|class)/.test(t)){
-    var fast = pool().slice().sort(function(a,b2){ return a.travel_mins - b2.travel_mins; })[0];
-    if (keyOf(fast) !== keyOf(cur)) promote(fast, false);
-    aiSay("Fastest option is " + fast.dish + " at " + fast.shop_name + " — " + fast.travel_mins +
-      " min by " + (fast.travel_mode || "walk") + ", " + inr(fast.landed_cost) + " a head. That is the pick now.");
-    return;
-  }
-  if (/(why|reason|explain)/.test(t)){
-    aiSay(clean(d.explanation || "") + "\n" + (d.trace || []).map(clean).join("\n"));
-    return;
-  }
-  if (/(group|friend|rahul|arjun|everyone)/.test(t)){
-    var g = d.group;
-    aiSay("Eating with " + g.members.map(function(m){ return m.name + " (cap " + inr(m.cap) + ")"; }).join(" and ") +
-      ". The tightest cap is " + g.tightest + " at " + inr(g.cap) + " a head, and non-veg is blocked because someone in the group is veg. " +
-      cur.dish + " at " + inr(cur.landed_cost) + " keeps everyone inside it.");
-    return;
-  }
-  if (/(how much|money|left|spent|allowance)/.test(t)){
-    aiSay("You have " + inr(b.money_left) + " left of your " + inr(b.allowance) + " allowance, with " + b.days_left +
-      " days to go. Safe to spend today: " + inr(b.safe_today) + (b.reserve_today ? ", holding back " + inr(b.reserve_today) + " for later today" : "") +
-      ". This meal\u2019s cap is " + inr(b.meal_cap) + " a head.");
-    return;
-  }
-  if (/^(hi|hello|hey)\b/.test(t)){
-    aiSay("Hey. I can find a cheaper option, swap this pick for something else, or explain the budget — try \u201CI don\u2019t feel like eating that\u201D or \u201Csaving for a movie later\u201D.");
-    return;
-  }
-  if (/(thank|great|perfect|good)/.test(t)){
-    aiSay("Anytime. Tap \u201CThis works — commit\u201D when you are ready and I will count it against the week.");
-    return;
-  }
-  aiSay("I can work with cheaper, different, veg, faster, or why — for example \u201Cshow a cheaper option\u201D or \u201CI don\u2019t feel like eating that now\u201D. The pick stays " +
-    cur.dish + " at " + cur.shop_name + " (" + inr(cur.landed_cost) + ") until you say otherwise.");
+  attempt(false);
 }
 function skipCurrent(){
   var cur = state.current, d = state.data;
