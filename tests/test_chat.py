@@ -84,18 +84,30 @@ def test_chat_act_cheaper_swaps_to_cheapest():
 
 
 def test_chat_skip_mess_repicks_outside(monkeypatch):
-    # Monday's pick is the mess; skipping it must surface an outside
+    # Rush's pick is the mess; skipping it must surface an outside
     # option, not the same mess dish again.
     monkeypatch.setattr(llm, "understand_chat", _stub("skip"))
-    before = client.get("/api/today", params={"scenario": "monday"}).json()
+    before = client.get("/api/today", params={"scenario": "rush"}).json()
     assert before["recommendation"]["type"] == "mess"
     r = client.post("/api/chat", json={"message": "i dont feel like eating that",
-                                       "scenario": "monday"})
+                                       "scenario": "rush"})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["action"]["changed"] is True
     assert body["decision"]["recommendation"]["type"] != "mess"
     assert body["decision"]["recommendation"]["dish"] != before["recommendation"]["dish"]
+
+
+def test_chat_skip_mess_monday_nothing_fits(monkeypatch):
+    # Monday's meal cap is Rs.7, so with the mess skipped nothing
+    # outside fits — the chat must say so, not invent a pick.
+    monkeypatch.setattr(llm, "understand_chat", _stub("skip"))
+    r = client.post("/api/chat", json={"message": "i dont feel like eating that",
+                                       "scenario": "monday"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["decision"]["recommendation"] is None
+    assert "Nothing else fits" in body["reply"]
 
 
 def test_chat_skip_repicks_and_records(monkeypatch):
