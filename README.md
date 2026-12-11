@@ -112,10 +112,28 @@ Repo: `kishannothingbackup/messmind`. Vercel project deploys from
 serverless functions cannot keep a SQLite file. `GEMINI_API_KEY` is
 optional.
 
+## Live benchmark results (11 Dec 2026, measured on the deployed API)
+
+`POST /api/benchmark/run?live=true`, 40 cases, model
+`gemini-3.5-flash-lite` (2.0-flash and 2.5-flash are retired; 3.8-flash
+is overloaded — see `app/llm.py`). Three live runs, same story:
+
+| Baseline | Failures / 40 |
+|---|---|
+| MessMind engine | **0** (all three runs) |
+| Plain chatbot, one sentence | 8, 8, **10** |
+| Same LLM, given everything MessMind knows | 2, 6, **6** |
+
+Bold = latest run. Failures count only answers the grader could check:
+about 26 of 80 LLM calls per run hit the free-tier rate limit and came
+back empty (ungraded), so the failure counts are a floor, not a
+ceiling. The plain chatbot also invents eateries that do not exist
+(Ceylon Bake House, Ammachi Hotel, Pai Brothers Fast Food) — the
+engine only ever recommends real shops from the catalog.
+
 ## Known limits (honest)
 
 - Habits are seeded; LLM inference from real history is stubbed.
-- Benchmark engine number is a spec check, not a measured result.
 - Mess timetable is a placeholder until the real one is photographed;
   CUSAT Restaurant prices are estimates until checked on foot.
 - Thaal Kitchen / Thalappakatti prices are chain prices, not this
