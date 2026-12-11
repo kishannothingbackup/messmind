@@ -75,6 +75,34 @@ def _maybe_polish(text: str) -> str:
         return text
 
 
+def probe_llm() -> dict:
+    """One minimal Gemini call, reporting only the outcome category.
+
+    Returns {"status": "ok"} on success, otherwise {"status": "http_400" |
+    "http_403" | "http_404" | "exception", "error": <Google's message>}.
+    Google's error text never contains the key, so it is safe to surface.
+    Used by /api/health?probe=1 to tell a bad key from a disabled API
+    from a wrong model name, without ever revealing the key.
+    """
+    if not GEMINI_API_KEY:
+        return {"status": "no_key"}
+    try:
+        import httpx
+        resp = httpx.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}",
+            json={"contents": [{"parts": [{"text": "Say hi in one word."}]}]},
+            timeout=20.0)
+        data = resp.json()
+        if resp.status_code == 200 and "candidates" in data:
+            return {"status": "ok"}
+        err = data.get("error", {}) if isinstance(data, dict) else {}
+        return {"status": f"http_{resp.status_code}",
+                "error": str(err.get("message", data))[:200]}
+    except Exception as exc:  # noqa: BLE001 - surfaced in health only
+        return {"status": "exception", "error": type(exc).__name__}
+
+
 def infer_habits(meal_events: list) -> dict:
     """Weekday dinner-out pattern, from real meal history.
 

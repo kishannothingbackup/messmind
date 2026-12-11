@@ -172,7 +172,7 @@ def api_info():
 
 
 @app.get("/api/health")
-def health():
+def health(probe: bool = False):
     # Probe the database too: a plain {"ok": true} hides a dead store,
     # which is exactly how a 500 on /api/today went unnoticed at first.
     # The error text never contains credentials (libpq reports host/db/user
@@ -184,8 +184,11 @@ def health():
         db.close()
     except Exception as exc:  # noqa: BLE001 - surfaced in health only
         db_status, db_error = "error", str(exc)[:300]
-    return {"ok": True, "llm": bool(llm.GEMINI_API_KEY),
-            "db": db_status, "db_error": db_error}
+    out = {"ok": True, "llm": bool(llm.GEMINI_API_KEY),
+           "db": db_status, "db_error": db_error}
+    if probe:
+        out["llm_probe"] = llm.probe_llm()
+    return out
 
 
 @app.get("/api/today")
