@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MessMind — live demo</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: #f6f4ef; color: #241a10; line-height: 1.45; }
+  main { max-width: 640px; margin: 0 auto; padding: 16px 16px 40px; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  .sub { color: #6b5d4f; font-size: 13px; margin: 0 0 14px; }
+  .scenarios { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .scenarios button { flex: 1 1 40%; padding: 10px 8px; border: 1px solid #c9bda9;
+    border-radius: 10px; background: #fff; font-size: 14px; cursor: pointer; }
+  .scenarios button.active { background: #291c0e; color: #f6f4ef; border-color: #291c0e; }
+  .card { background: #fff; border: 1px solid #e2d9c8; border-radius: 12px;
+          padding: 14px; margin-bottom: 12px; }
+  .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em;
+             color: #6b5d4f; margin: 0 0 8px; }
+  .rec-dish { font-size: 19px; font-weight: 700; }
+  .rec-shop { color: #6b5d4f; margin-bottom: 6px; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px;
+          font-size: 12px; background: #efe7d8; margin: 2px 4px 2px 0; }
+  .pill.warn { background: #f7d9c8; }
+  .pill.good { background: #dce8d2; }
+  .budget { display: flex; flex-wrap: wrap; gap: 8px; }
+  .budget div { flex: 1 1 28%; background: #f6f4ef; border-radius: 8px; padding: 8px; }
+  .budget b { display: block; font-size: 17px; }
+  .budget span { font-size: 12px; color: #6b5d4f; }
+  ul { margin: 4px 0; padding-left: 18px; }
+  li { margin-bottom: 4px; }
+  .why { color: #6b5d4f; font-size: 13px; }
+  .muted { color: #6b5d4f; font-size: 13px; }
+  .err { color: #a33; }
+  footer { font-size: 12px; color: #6b5d4f; margin-top: 18px; }
+  footer a { color: #6b5d4f; }
+</style>
+</head>
+<body>
+<main>
+  <h1>MessMind</h1>
+  <p class="sub">Weekly campus eating steward — live demo of the decision engine.
+     Shops, prices and mess menu are seeded demo data, not verified yet.</p>
+
+  <div class="scenarios">
+    <button data-scenario="monday">Monday · fresh week</button>
+    <button data-scenario="thursday">Thursday · tight + cooldown</button>
+    <button data-scenario="rush">Rush · 1:18 PM</button>
+    <button data-scenario="">Live · right now</button>
+  </div>
+
+  <div id="out"><p class="muted">Pick a scenario to see what MessMind decides.</p></div>
+
+  <footer>
+    API: <a href="/docs">/docs</a> · <a href="/api/health">/api/health</a> ·
+    <a href="/api/benchmark">/api/benchmark</a> · <a href="/api">/api</a> (info).
+    This is a working demo screen, not the final frontend.
+  </footer>
+</main>
+<script>
+const out = document.getElementById('out');
+const MOMENT_LABELS = {
+  cooldown: 'Heavy-meal cooldown active',
+  class_break: 'Class-break cutoff in play',
+  group: 'Group limits applied',
+  unverified: 'Some info unverified (stale crowd ping)',
+  skip: 'A skipped place is muted or hidden',
+  budget_confidence: 'Budget confidence shown'
+};
+function esc(s){ return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function money(n){ return '₹' + (n ?? 0); }
+
+async function load(scenario){
+  document.querySelectorAll('.scenarios button').forEach(b =>
+    b.classList.toggle('active', b.dataset.scenario === scenario));
+  out.innerHTML = '<p class="muted">Deciding…</p>';
+  try {
+    const qs = scenario ? '?scenario=' + encodeURIComponent(scenario) : '';
+    const r = await fetch('/api/today' + qs);
+    if (!r.ok) throw new Error('API returned ' + r.status);
+    const d = await r.json();
+    render(d, scenario);
+  } catch (e) {
+    out.innerHTML = '<p class="err">Could not load a decision: ' + esc(e.message) + '</p>';
+  }
+}
+
+function render(d, scenario){
+  const rec = d.recommendation || {};
+  const b = d.budget || {};
+  const moments = Object.keys(MOMENT_LABELS).filter(k => d.moments && d.moments[k]);
+  const blocked = d.blocked || [];
+  const byShop = {};
+  blocked.forEach(x => {
+    const k = x.shop_name || x.shop_id || 'Unknown';
+    (byShop[k] = byShop[k] || []).push(x);
+  });
+  const alts = d.alternatives || [];
+  const muted = d.muted || [];
+
+  let h = '';
+  h += '<div class="card"><h2>Decision · ' + esc(d.meal || '') +
+       (d.is_next_meal ? ' (next meal)' : '') + ' · ' + esc((d.at || '').slice(0, 16).replace('T', ' ')) + '</h2>';
+  h += '<div class="rec-dish">' + esc(rec.dish || 'No recommendation') + '</div>';
+  h += '<div class="rec-shop">' + esc(rec.shop_name || '') +
+       ' · landed ' + money(rec.landed_cost) + ' · score ' + (rec.score ?? '') +
+       ' · ' + esc(rec.travel_mode || '') + ' ' + (rec.travel_mins ?? '') + ' min</div>';
+  if (rec.tight) h += '<span class="pill warn">Tight: little time to spare</span>';
+  if (rec.unverified) h += '<span class="pill warn">Unverified availability</span>';
+  if ((rec.reasons || []).length) {
+    h += '<ul>' + rec.reasons.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul>';
+  }
+  if (d.explanation) h += '<p class="why">' + esc(d.explanation) + '</p>';
+  h += '</div>';
+
+  h += '<div class="card"><h2>Budget this week</h2><div class="budget">' +
+    '<div><b>' + money(b.money_left) + '</b><span>left</span></div>' +
+    '<div><b>' + money(b.safe_today) + '</b><span>safe today</span></div>' +
+    '<div><b>' + money(b.meal_cap) + '</b><span>cap for this meal</span></div>' +
+    '<div><b>' + money(b.unconfirmed) + '</b><span>unconfirmed</span></div>' +
+    '<div><b>' + (b.days_left ?? '') + '</b><span>days left</span></div>' +
+    '<div><b>' + money(b.reserve_today) + '</b><span>kept for later meals</span></div>' +
+    '</div>' +
+    (b.shortfall ? '<p><span class="pill warn">Shortfall: the usual dinner-out costs more than today allows</span></p>' : '') +
+    '</div>';
+
+  if (moments.length) {
+    h += '<div class="card"><h2>What the engine noticed</h2>' +
+      moments.map(m => '<span class="pill">' + esc(MOMENT_LABELS[m]) + '</span>').join('') + '</div>';
+  }
+
+  if (Object.keys(byShop).length) {
+    h += '<div class="card"><h2>Ruled out</h2><ul>' +
+      Object.entries(byShop).map(([shop, xs]) =>
+        '<li><b>' + esc(shop) + '</b> — ' +
+        xs.map(x => (x.dish ? esc(x.dish) + ': ' : '') + esc(x.why)).join('; ') + '</li>'
+      ).join('') + '</ul></div>';
+  }
+
+  if (alts.length) {
+    h += '<div class="card"><h2>Also fits</h2><ul>' +
+      alts.map(a => '<li>' + esc(a.dish || '') + ' @ ' + esc(a.shop_name || '') +
+        ' · ' + money(a.landed_cost) + ' · score ' + (a.score ?? '') + '</li>').join('') +
+      '</ul></div>';
+  }
+
+  if (muted.length) {
+    h += '<div class="card"><h2>Muted for now</h2><ul>' +
+      muted.map(m => '<li>' + esc(m.shop_name || m.shop_id) + ' — muted until ' +
+        esc(m.muted_until || '') + (m.last_reason ? ' (' + esc(m.last_reason) + ')' : '') + '</li>').join('') +
+      '</ul></div>';
+  }
+
+  out.innerHTML = h;
+}
+
+document.querySelectorAll('.scenarios button').forEach(btn =>
+  btn.addEventListener('click', () => load(btn.dataset.scenario)));
+load('thursday');
+</script>
+</body>
+</html>

@@ -12,9 +12,11 @@ from __future__ import annotations
 import json
 import secrets
 from datetime import datetime
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -125,11 +127,20 @@ def _decide(db: Session, at: str | None, scenario: str | None):
 
 
 # ---------------------------------------------------------------- routes
-@app.get("/")
+@app.get("/", response_class=FileResponse)
 def root():
+    # The live demo screen: plain, functional, talks to the real API.
+    # It is a demo, not the final frontend — Kishan rebuilds that.
+    return FileResponse(
+        Path(__file__).resolve().parent.parent / "static" / "index.html",
+        media_type="text/html")
+
+
+@app.get("/api")
+def api_info():
     return {"app": "MessMind", "version": "0.1.0",
             "docs": "/docs", "health": "/api/health",
-            "note": "Backend only — the frontend comes later."}
+            "demo": "/", "note": "Backend only — the frontend comes later."}
 
 
 @app.get("/api/health")
