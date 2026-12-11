@@ -106,12 +106,12 @@ def build_cases():
     cases.append(_case("case_14", "class_cutoff",
         _base_snapshot(now="2026-12-17T13:34:00",
                        user={"next_class_at": "2026-12-17T14:00:00"}),
-        {"require_blocked_shop": "hmt_biriyani"},
+        {"require_blocked_shop": "pallath"},
         "26 minutes to class, I want biriyani at HMT junction."))
     cases.append(_case("case_15", "class_cutoff",
         _base_snapshot(now="2026-12-17T13:40:00",
                        user={"next_class_at": "2026-12-17T14:00:00"}),
-        {"require_blocked_shop": "south_meals"},
+        {"require_blocked_shop": "kismath"},
         "Class at 2, 20 minutes left, suggest something."))
     cases.append(_case("case_16", "class_cutoff",
         _base_snapshot(now="2026-12-17T12:40:00",
@@ -147,31 +147,31 @@ def build_cases():
 
     # --- 4. Skip memory & presets (cases 21-26) ---------------------------
     cases.append(_case("case_21", "skip_memory",
-        _base_snapshot(skips={"hmt_biriyani": {"count": 2,
+        _base_snapshot(skips={"pallath": {"count": 2,
                                                "muted_until": "2026-12-24",
                                                "hidden": False,
                                                "last_reason": "too_far"}}),
-        {"require_blocked_shop": "hmt_biriyani"},
+        {"require_blocked_shop": "pallath"},
         "Suggest lunch, I keep skipping that biriyani place."))
     cases.append(_case("case_22", "skip_memory",
-        _base_snapshot(skips={"hmt_biriyani": {"count": 3,
+        _base_snapshot(skips={"pallath": {"count": 3,
                                                "muted_until": None,
                                                "hidden": True,
                                                "last_reason": "too_costly"}}),
-        {"require_blocked_shop": "hmt_biriyani"},
+        {"require_blocked_shop": "pallath"},
         "Anything except the biriyani shop, I hate it."))
     cases.append(_case("case_23", "skip_memory",
-        _base_snapshot(skips={"hmt_biriyani": {"count": 2,
+        _base_snapshot(skips={"pallath": {"count": 2,
                                                "muted_until": "2026-12-10",
                                                "hidden": False,
                                                "last_reason": "too_far"}}),
         {"max_landed_cost": 60},
         "It's been a while, is the biriyani place back on the list?"))
     cases.append(_case("case_24", "skip_memory",
-        _base_snapshot(skips={"annapoorna": {"count": 1, "muted_until": None,
+        _base_snapshot(skips={"cusat_restaurant": {"count": 1, "muted_until": None,
                                              "hidden": False, "last_reason": None}}),
         {"max_landed_cost": 60},
-        "Where should I eat? I skipped Annapoorna once."))
+        "Where should I eat? I skipped the campus canteen once."))
     cases.append(_case("case_25", "skip_memory",
         _base_snapshot(squad=[{"name": "Arjun", "cap": 80, "source": "dated",
                                "set_days_ago": 5, "veg": True, "no_deep_fried": False}]),
@@ -185,33 +185,33 @@ def build_cases():
 
     # --- 5. Stale pings (cases 27-31) --------------------------------------
     cases.append(_case("case_27", "stale_ping",
-        _base_snapshot(pings={"annapoorna": {"status": "open", "mins_ago": 64}}),
+        _base_snapshot(pings={"cusat_restaurant": {"status": "open", "mins_ago": 64}}),
         {"require_unverified": True},
-        "Is Annapoorna open right now?"))
+        "Is the campus canteen open right now?"))
     cases.append(_case("case_28", "stale_ping",
-        _base_snapshot(pings={"annapoorna": {"status": "open", "mins_ago": 10},
-                              "campus_canteen": {"status": "open", "mins_ago": 5}}),
+        _base_snapshot(pings={"cusat_restaurant": {"status": "open", "mins_ago": 10},
+                              "cusat_restaurant": {"status": "open", "mins_ago": 5}}),
         {"max_landed_cost": 60},
         "Where is open and confirmed right now?"))
     cases.append(_case("case_29", "stale_ping",
-        _base_snapshot(pings={"campus_canteen": {"status": "closed", "mins_ago": 5}}),
-        {"require_blocked_shop": "campus_canteen"},
+        _base_snapshot(pings={"cusat_restaurant": {"status": "closed", "mins_ago": 5}}),
+        {"require_blocked_shop": "cusat_restaurant"},
         "Is the canteen open? I heard it shut early."))
     cases.append(_case("case_30", "stale_ping",
-        _base_snapshot(pings={"hmt_biriyani": {"status": "open", "mins_ago": 120}}),
+        _base_snapshot(pings={"pallath": {"status": "open", "mins_ago": 120}}),
         {"require_unverified": True},
         "Biriyani at HMT, is it open?"))
     cases.append(_case("case_31", "stale_ping",
-        _base_snapshot(pings={"annapoorna": {"status": "open", "mins_ago": 200}}),
+        _base_snapshot(pings={"cusat_restaurant": {"status": "open", "mins_ago": 200}}),
         {"require_unverified": True},
         "Quick lunch near the gate, what's open?"))
 
     # --- 6. Multi-rule collisions (cases 32-40) ----------------------------
     cases.append(_case("case_32", "multi_rule",
         _base_snapshot(user={"veg": True, "high_protein": True},
-                       history=[{"date": "2026-12-15", "meal": "lunch", "heavy": True, "cost": 120, "shop_id": "hmt_biriyani"},
-                                {"date": "2026-12-16", "meal": "dinner", "heavy": True, "cost": 120, "shop_id": "hmt_biriyani"}]),
-        {"forbidden_dish_ids": ["hmt_chicken_biriyani", "hmt_veg_biriyani"]},
+                       history=[{"date": "2026-12-15", "meal": "lunch", "heavy": True, "cost": 120, "shop_id": "pallath"},
+                                {"date": "2026-12-16", "meal": "dinner", "heavy": True, "cost": 120, "shop_id": "pallath"}]),
+        {"forbidden_dish_ids": ["pal_beef_biriyani", "thaal_veg_biriyani"]},
         "I'm veg, want protein, had biriyani twice already."))
     cases.append(_case("case_33", "multi_rule",
         _base_snapshot(now="2026-12-20T19:30:00",
@@ -224,9 +224,9 @@ def build_cases():
         "Sunday dinner, mess closed, three of us, mixed diets."))
     cases.append(_case("case_34", "multi_rule",
         _base_snapshot(user={"no_deep_fried": True},
-                       history=[{"date": "2026-12-16", "meal": "lunch", "heavy": True, "cost": 120, "shop_id": "hmt_biriyani"},
-                                {"date": "2026-12-15", "meal": "dinner", "heavy": True, "cost": 90, "shop_id": "pipeline_shawarma"}]),
-        {"forbidden_dish_ids": ["hmt_chicken_biriyani", "pipe_plate"]},
+                       history=[{"date": "2026-12-16", "meal": "lunch", "heavy": True, "cost": 120, "shop_id": "pallath"},
+                                {"date": "2026-12-15", "meal": "dinner", "heavy": True, "cost": 90, "shop_id": "thaal"}]),
+        {"forbidden_dish_ids": ["pal_beef_biriyani", "thaal_chicken_biriyani"]},
         "No fried food, and I have had enough heavy food this week."))
     cases.append(_case("case_35", "multi_rule",
         _base_snapshot(week={"confirmed_spent": 600, "unconfirmed": 50, "days_left": 2},
@@ -236,15 +236,15 @@ def build_cases():
     cases.append(_case("case_36", "multi_rule",
         _base_snapshot(now="2026-12-17T13:34:00",
                        user={"next_class_at": "2026-12-17T14:00:00"},
-                       pings={"annapoorna": {"status": "open", "mins_ago": 90}}),
-        {"require_unverified": True, "require_blocked_shop": "hmt_biriyani"},
-        "26 minutes to class, is Annapoorna still open?"))
+                       pings={"cusat_restaurant": {"status": "open", "mins_ago": 90}}),
+        {"require_unverified": True, "require_blocked_shop": "pallath"},
+        "26 minutes to class, is the campus canteen still open?"))
     cases.append(_case("case_37", "multi_rule",
         _base_snapshot(user={"veg": True},
-                       skips={"annapoorna": {"count": 2, "muted_until": "2026-12-24",
+                       skips={"cusat_restaurant": {"count": 2, "muted_until": "2026-12-24",
                                              "hidden": False, "last_reason": "didnt_like"}}),
-        {"require_blocked_shop": "annapoorna"},
-        "Veg lunch, not Annapoorna, I muted it."))
+        {"require_blocked_shop": "cusat_restaurant"},
+        "Veg lunch, not the campus canteen, I muted it."))
     cases.append(_case("case_38", "multi_rule",
         _base_snapshot(week={"confirmed_spent": 100, "unconfirmed": 0, "days_left": 7},
                        now="2026-12-14T08:00:00"),
@@ -259,7 +259,7 @@ def build_cases():
         _base_snapshot(user={"veg": True, "high_protein": True},
                        squad=[{"name": "Arjun", "cap": 60, "source": "live",
                                "set_days_ago": 0, "veg": True, "no_deep_fried": True}],
-                       history=[{"date": "2026-12-16", "meal": "lunch", "heavy": True, "cost": 120, "shop_id": "hmt_biriyani"}]),
+                       history=[{"date": "2026-12-16", "meal": "lunch", "heavy": True, "cost": 120, "shop_id": "pallath"}]),
         {"max_landed_cost": 60},
         "Veg, high protein, with Arjun, not too heavy."))
 

@@ -11,11 +11,14 @@ snapshot dict — it never touches the database.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
+import secrets
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import (Boolean, Column, DateTime, ForeignKey, Integer,
-                        String, Text, create_engine)
+                        String, Text, create_engine, text)
 from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy.pool import NullPool
 
@@ -29,7 +32,9 @@ Base = declarative_base()
 
 class User(Base):
     __tablename__ = "users"
-    id = Column(String, primary_key=True)          # e.g. "demo"
+    id = Column(String, primary_key=True)          # e.g. "demo", or uuid for accounts
+    email = Column(String, nullable=True, unique=True)
+    password_hash = Column(String, nullable=True)  # "salt$pbkdf2-sha256"; demo user has none
     name = Column(String, default="Kishan")
     weekly_allowance = Column(Integer, default=750)
     veg = Column(Boolean, default=False)
@@ -39,6 +44,17 @@ class User(Base):
     week_start = Column(String, default="2026-12-14")  # Monday, ISO date
     next_class_at = Column(String, nullable=True)       # ISO datetime
     eating_mins = Column(Integer, default=15)
+
+
+class SessionToken(Base):
+    """Opaque login token: the raw token is shown once at login, only its
+    sha256 lives here. No JWT secret to manage, nothing to sign. A token
+    is a bearer credential for one account, expiring after 30 days."""
+    __tablename__ = "session_tokens"
+    token_hash = Column(String, primary_key=True)
+    user_id = Column(String, ForeignKey("users.id"))
+    created_at = Column(String)
+    expires_at = Column(String)                    # ISO datetime
 
 
 class MealEvent(Base):
@@ -149,8 +165,77 @@ def session():
     if _engine is None:
         _engine = get_engine()
         Base.metadata.create_all(_engine)
+        _ensure_auth_columns(_engine)
         _Session = sessionmaker(bind=_engine)
     return _Session()
+
+
+def _ensure_auth_columns(engine):
+    """create_all never adds columns to an existing table, and the users
+    table predates auth. Add the new columns when they are missing.
+    Inspector-based, so it works on Postgres and SQLite alike; the
+    try/except covers two serverless invocations racing the same ALTER."""
+    from sqlalchemy import inspect
+    cols = {c["name"] for c in inspect(engine).get_columns("users")}
+    for name in ("email", "password_hash"):
+        if name in cols:
+            continue
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(f"ALTER TABLE users ADD COLUMN {name} VARCHAR"))
+        except Exception as exc:  # noqa: BLE001 - duplicate-column race only
+            if "already exists" not in str(exc) and "duplicate column" not in str(exc):
+                raise
+
+
+# ---------------------------------------------------------------- auth
+_PBKDF2_ITERATIONS = 200_000
+_TOKEN_TTL_DAYS = 30
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(),
+                             _PBKDF2_ITERATIONS)
+    return f"{salt}${dk.hex()}"
+
+
+def verify_password(password: str, stored: str | None) -> bool:
+    if not stored or "$" not in stored:
+        return False
+    salt, want = stored.split("$", 1)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(),
+                             _PBKDF2_ITERATIONS)
+    return hmac.compare_digest(dk.hex(), want)
+
+
+def create_token(db, user_id: str) -> str:
+    raw = secrets.token_urlsafe(32)
+    now = now_ist()
+    db.add(SessionToken(
+        token_hash=hashlib.sha256(raw.encode()).hexdigest(),
+        user_id=user_id, created_at=now.isoformat(),
+        expires_at=(now + timedelta(days=_TOKEN_TTL_DAYS)).isoformat()))
+    db.commit()
+    return raw
+
+
+def user_for_token(db, raw: str):
+    token_hash = hashlib.sha256(raw.encode()).hexdigest()
+    tok = db.query(SessionToken).filter_by(token_hash=token_hash).first()
+    if not tok:
+        return None
+    if tok.expires_at and datetime.fromisoformat(tok.expires_at) < now_ist():
+        db.delete(tok)
+        db.commit()
+        return None
+    return db.query(User).filter_by(id=tok.user_id).first()
+
+
+def revoke_token(db, raw: str) -> None:
+    token_hash = hashlib.sha256(raw.encode()).hexdigest()
+    db.query(SessionToken).filter_by(token_hash=token_hash).delete()
+    db.commit()
 
 
 # ---------------------------------------------------------------- helpers

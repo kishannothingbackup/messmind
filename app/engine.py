@@ -237,6 +237,11 @@ def decide(snapshot: dict) -> dict:
     mins_until_class = None
     if next_class:
         mins_until_class = int((next_class - now).total_seconds() // 60)
+        if mins_until_class < 0:
+            # A class already over constrains nothing — without this, a
+            # stale next_class_at blocks every outside option (the Sunday
+            # dinner benchmark case used to pass vacuously because of it).
+            mins_until_class = None
 
     blocked: list[dict] = []
     muted_list: list[dict] = []
