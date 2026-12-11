@@ -168,7 +168,7 @@ def root():
 def api_info():
     return {"app": "MessMind", "version": "0.1.0",
             "docs": "/docs", "health": "/api/health",
-            "demo": "/", "note": "Backend only — the frontend comes later."}
+            "demo": "/", "note": "Frontend lives at / — login, pick, chat, logs."}
 
 
 @app.get("/api/health")
