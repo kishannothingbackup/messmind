@@ -1,0 +1,424 @@
+"""MessMind decision engine — pure, deterministic, no I/O.
+
+Same snapshot in, same decision out. The benchmark, the simulator and
+unit tests all drive this core directly, without HTTP, database or LLM.
+
+The 11 rules (see the architecture doc):
+ 1 Meal routing by clock            7 Class-break cutoff (soft)
+ 2 Mess parity at Rs.0              8 Group intersection
+ 3 Weekly burn (safe daily burn)    9 Skip learning
+ 4 Later-meal reserve              10 Queue staleness (45 min)
+ 5 Rest-of-week check              11 Budget confidence
+ 6 Heavy-meal cooldown
+
+Money maths, the part that must never be wrong:
+  money_left  = allowance - confirmed_spent - unconfirmed
+  safe_today  = money_left // days_left          (floor, min 0)
+  meal_cap    = max(0, safe_today - later_meal_reserve)
+  landed_cost = dish price + auto fare (only when walking takes >12 min)
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+# Meal windows as (open minute, close minute). Outside these, the engine
+# decides for the next upcoming meal and says so.
+MEAL_WINDOWS = {
+    "breakfast": (360, 630),    # 06:00 - 10:30
+    "lunch": (660, 930),        # 11:00 - 15:30
+    "dinner": (1050, 1320),     # 17:30 - 22:00
+}
+MEAL_ORDER = ["breakfast", "lunch", "dinner"]
+
+PING_FRESH_MINS = 45        # rule 10: older than this -> unverified
+COOLDOWN_HEAVY_IN_DAYS = 2  # rule 6: this many heavy meals in 4 days blocks heavy
+COOLDOWN_WINDOW_DAYS = 4
+TIGHT_MARGIN_MINS = 7       # rule 7: this much slack or less -> "Tight"
+WALK_AUTO_THRESHOLD = 12    # walk longer than this -> auto, fare added
+SKIP_MUTE_DAYS = 7          # rule 9: 2 skips -> mute this long
+DEFAULT_EATING_MINS = 15
+
+
+def _parse_dt(value):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(value)
+
+
+def _mins_of_day(now: datetime) -> int:
+    return now.hour * 60 + now.minute
+
+
+def resolve_meal(now: datetime):
+    """Rule 1. Returns (meal, is_next_meal)."""
+    m = _mins_of_day(now)
+    for meal in MEAL_ORDER:
+        start, end = MEAL_WINDOWS[meal]
+        if start <= m < end:
+            return meal, False
+    # Outside a window: next upcoming meal today, else tomorrow's breakfast.
+    for meal in MEAL_ORDER:
+        if m < MEAL_WINDOWS[meal][0]:
+            return meal, True
+    return "breakfast", True
+
+
+def _meals_left_today(now: datetime, meal: str):
+    """Meals from `meal` onwards today, e.g. lunch -> [lunch, dinner]."""
+    idx = MEAL_ORDER.index(meal)
+    return MEAL_ORDER[idx:]
+
+
+def _weekday_name(now: datetime) -> str:
+    return ["monday", "tuesday", "wednesday", "thursday",
+            "friday", "saturday", "sunday"][now.weekday()]
+
+
+def _travel_options(shop: dict):
+    """Walk first; auto only if it is quicker. Returns [(mode, mins, fare)]."""
+    opts = [("walk", shop["walk_mins"], 0)]
+    auto_mins = shop.get("auto_mins")
+    if auto_mins is not None and auto_mins < shop["walk_mins"]:
+        opts.append(("auto", auto_mins, shop.get("auto_cost", 0)))
+    return opts
+
+
+def _shop_open(shop: dict, meal: str, now: datetime) -> bool:
+    window = shop.get("open", {}).get(meal)
+    if not window:
+        return False
+    return window[0] <= _mins_of_day(now) < window[1]
+
+
+def _ping_state(pings: dict, shop_id: str):
+    """Rule 10. Returns (status, verified, mins_ago)."""
+    ping = (pings or {}).get(shop_id)
+    if not ping:
+        return "unknown", False, None
+    mins_ago = ping.get("mins_ago")
+    if ping.get("status") == "closed":
+        return "closed", False, mins_ago
+    verified = mins_ago is not None and mins_ago <= PING_FRESH_MINS
+    return "open", verified, mins_ago
+
+
+def _heavy_in_window(history, now: datetime) -> int:
+    """Rule 6. Heavy meals eaten in the last COOLDOWN_WINDOW_DAYS days."""
+    cutoff = (now - timedelta(days=COOLDOWN_WINDOW_DAYS)).date()
+    return sum(1 for h in (history or [])
+               if h.get("heavy") and h.get("date") and
+               datetime.fromisoformat(h["date"]).date() >= cutoff)
+
+
+def _skip_state(skips: dict, shop_id: str, today):
+    """Rule 9. Returns (count, muted, hidden, last_reason)."""
+    s = (skips or {}).get(shop_id) or {}
+    count = s.get("count", 0)
+    muted_until = s.get("muted_until")
+    muted = bool(muted_until) and datetime.fromisoformat(muted_until).date() >= today
+    hidden = bool(s.get("hidden"))
+    return count, muted, hidden, s.get("last_reason")
+
+
+def _dish_blocked_by_vetoes(dish: dict, user: dict, squad: list, blind: dict | None):
+    """Rule 6 (binary vetoes). Returns a reason string or None."""
+    veg_required = user.get("veg") or any(m.get("veg") for m in squad or [])
+    if blind and blind.get("active") and blind.get("anon_veg"):
+        veg_required = True
+    if veg_required and not dish.get("veg"):
+        return "non-veg, but someone in the group is veg"
+    no_fried = user.get("no_deep_fried") or any(m.get("no_deep_fried") for m in squad or [])
+    if blind and blind.get("active") and blind.get("anon_no_deep_fried"):
+        no_fried = True
+    if no_fried and dish.get("fried"):
+        return "deep-fried, and deep-fried is vetoed"
+    return None
+
+
+def decide(snapshot: dict) -> dict:
+    """Run all 11 rules over a snapshot. Returns the full decision + trace."""
+    now = _parse_dt(snapshot.get("now")) or datetime.now()
+    user = snapshot.get("user") or {}
+    week = snapshot.get("week") or {}
+    history = snapshot.get("history") or []
+    mess = snapshot.get("mess") or {}
+    squad = snapshot.get("squad") or []
+    blind = snapshot.get("blind")
+    catalog = snapshot.get("catalog") or []
+    pings = snapshot.get("pings") or {}
+    habits = snapshot.get("habits") or {}
+    skips = snapshot.get("skips") or {}
+    eating_mins = user.get("eating_mins", DEFAULT_EATING_MINS)
+    next_class = _parse_dt(user.get("next_class_at"))
+
+    trace: list[str] = []
+    moments = {"cooldown": False, "class_break": False, "group": False,
+               "unverified": False, "skip": False, "budget_confidence": False}
+
+    # --- Rule 1: meal routing -------------------------------------------
+    meal, is_next = resolve_meal(now)
+    if is_next:
+        trace.append(f"Outside a meal window — deciding for the next meal, {meal}.")
+    else:
+        trace.append(f"Current meal by the clock: {meal}.")
+
+    # --- Rules 3 + 4: weekly burn and later-meal reserve ------------------
+    allowance = int(week.get("weekly_allowance", 0))
+    confirmed = int(week.get("confirmed_spent", 0))
+    unconfirmed = int(week.get("unconfirmed", 0))
+    days_left = max(1, int(week.get("days_left", 1)))
+    money_left = allowance - confirmed - unconfirmed
+    safe_today = max(0, money_left // days_left)
+
+    weekday = _weekday_name(now)
+    habit = habits.get(weekday) or {}
+    later_meals = [m for m in _meals_left_today(now, meal) if m != meal]
+    reserve = 0
+    reserve_lines = []
+    for lm in later_meals:
+        if habit.get(f"{lm}_out"):
+            typical = int(habit.get(f"{lm}_typical", 0))
+            reserve += typical
+            reserve_lines.append(f"{lm} (~Rs.{typical})")
+    meal_cap = max(0, safe_today - reserve)
+    shortfall = reserve > safe_today
+    if shortfall:
+        trace.append(
+            f"Shortfall: {', '.join(reserve_lines)} planned for later today, "
+            f"but safe today is only Rs.{safe_today} — {meal} cap is Rs.0.")
+    elif reserve:
+        trace.append(f"Holding back Rs.{reserve} for {', '.join(reserve_lines)} "
+                     f"before pricing {meal} (safe today Rs.{safe_today}).")
+    else:
+        trace.append(f"No later out-meal to reserve for — {meal} cap is safe today, Rs.{safe_today}.")
+    if unconfirmed > 0:
+        moments["budget_confidence"] = True
+        trace.append(f"Budget confidence: Rs.{money_left} left, Rs.{unconfirmed} unconfirmed.")
+
+    # --- Rule 5: rest-of-week check --------------------------------------
+    planned_rest = 0
+    for offset in range(1, days_left):
+        day = (now + timedelta(days=offset)).weekday()
+        day_name = ["monday", "tuesday", "wednesday", "thursday",
+                    "friday", "saturday", "sunday"][day]
+        h = habits.get(day_name) or {}
+        for m in MEAL_ORDER:
+            if h.get(f"{m}_out"):
+                planned_rest += int(h.get(f"{m}_typical", 0))
+    rest_warning = planned_rest > money_left
+    if rest_warning:
+        trace.append(f"Rest-of-week warning: planned outs of Rs.{planned_rest} "
+                     f"exceed money left (Rs.{money_left}).")
+
+    # --- Rule 6: heavy-meal cooldown --------------------------------------
+    heavy_count = _heavy_in_window(history, now)
+    cooldown_active = heavy_count >= COOLDOWN_HEAVY_IN_DAYS
+    if cooldown_active:
+        moments["cooldown"] = True
+        trace.append(f"Heavy-meal cooldown active: {heavy_count} heavy meals "
+                     f"in {COOLDOWN_WINDOW_DAYS} days — heavy dishes blocked.")
+
+    # --- Rule 8: group intersection ---------------------------------------
+    caps = [("your budget", meal_cap)]
+    for m in squad:
+        caps.append((m.get("name", "friend"), int(m.get("cap", meal_cap))))
+    if blind and blind.get("active"):
+        caps.append(("blind session (anonymous)", int(blind.get("anon_min_cap", meal_cap))))
+    tightest_name, eff_cap = min(caps, key=lambda c: c[1])
+    if len(caps) > 1:
+        moments["group"] = True
+        trace.append(f"Group intersection: tightest cap is {tightest_name} at Rs.{eff_cap}/head.")
+    else:
+        trace.append(f"Solo decision — cap is your {meal} cap, Rs.{eff_cap}.")
+
+    # --- Class-break context (rule 7) --------------------------------------
+    mins_until_class = None
+    if next_class:
+        mins_until_class = int((next_class - now).total_seconds() // 60)
+
+    blocked: list[dict] = []
+    muted_list: list[dict] = []
+    candidates: list[dict] = []
+
+    def class_check(shop: dict):
+        """Walk first; auto only when walking misses class but auto fits.
+        Returns (ok, tight, spare, mode, travel_mins, fare, note)."""
+        if mins_until_class is None:
+            return True, False, None, "walk", shop["walk_mins"], 0, ""
+        prep = int(shop.get("prep_mins", 0))
+        for mode, mins, fare in _travel_options(shop):
+            needed = mins + prep + eating_mins
+            spare = mins_until_class - needed
+            if spare >= 0:
+                if spare <= TIGHT_MARGIN_MINS:
+                    extra = (f" (auto saves {shop['walk_mins'] - mins} mins)"
+                             if mode == "auto" else "")
+                    return True, True, spare, mode, mins, fare, \
+                        f"Tight: {spare} mins to spare{extra}"
+                return True, False, spare, mode, mins, fare, ""
+        late = shop["walk_mins"] + prep + eating_mins - mins_until_class
+        return False, False, -late, "walk", shop["walk_mins"], 0, \
+            f"returns {late} mins late for class"
+
+    # --- Rule 2: mess parity ----------------------------------------------
+    mess_dishes = mess.get("dishes") or []
+    mess_available = bool(mess.get("available")) and bool(mess_dishes)
+    mess_option = None
+    if mess_available:
+        passing = []
+        for d in mess_dishes:
+            veto = _dish_blocked_by_vetoes(d, user, squad, blind)
+            if veto:
+                blocked.append({"shop_id": "mess", "shop_name": "Hostel Mess",
+                                "dish": d["name"], "why": veto})
+                continue
+            if cooldown_active and d.get("heavy"):
+                blocked.append({"shop_id": "mess", "shop_name": "Hostel Mess",
+                                "dish": d["name"], "why": "heavy dish, cooldown active"})
+                continue
+            passing.append(d)
+        if passing:
+            mess_option = {
+                "type": "mess", "shop_id": "mess", "shop_name": "Hostel Mess",
+                "dish": passing[0]["name"], "dish_id": "mess_" + meal,
+                "landed_cost": 0, "travel_mins": 2, "travel_mode": "walk",
+                "score": 100.0, "tight": False, "unverified": False,
+                "reasons": ["Rs.0 extra — mess is serving now"],
+            }
+    if mess_option is None and mess_available:
+        trace.append("Mess is serving but every dish is vetoed or in cooldown.")
+    elif not mess_available:
+        trace.append("Mess is not serving this meal.")
+
+    # --- Outside options: rules 6, 7, 9, 10 -------------------------------
+    for shop in catalog:
+        shop_id = shop["id"]
+        count, muted, hidden, last_reason = _skip_state(skips, shop_id, now.date())
+        if hidden:
+            moments["skip"] = True
+            blocked.append({"shop_id": shop_id, "shop_name": shop["name"],
+                            "dish": None, "why": "hidden after 3 skips — search to find it again"})
+            continue
+        if muted:
+            moments["skip"] = True
+            muted_list.append({"shop_id": shop_id, "shop_name": shop["name"],
+                               "muted_until": skips[shop_id].get("muted_until"),
+                               "last_reason": last_reason})
+            continue
+        if not _shop_open(shop, meal, now):
+            blocked.append({"shop_id": shop_id, "shop_name": shop["name"],
+                            "dish": None, "why": f"closed for {meal}"})
+            continue
+        status, verified, mins_ago = _ping_state(pings, shop_id)
+        if status == "closed":
+            blocked.append({"shop_id": shop_id, "shop_name": shop["name"],
+                            "dish": None, "why": "crowd ping says closed"})
+            continue
+        if not verified:
+            moments["unverified"] = True
+        travel_mins, fare = None, 0
+        ok, tight, spare, travel_mode, travel_mins, fare, note = class_check(shop)
+        if not ok:
+            moments["class_break"] = True
+            blocked.append({"shop_id": shop_id, "shop_name": shop["name"],
+                            "dish": None, "why": note})
+            continue
+        if tight:
+            moments["class_break"] = True
+        for dish in shop.get("menu", {}).get(meal, []):
+            veto = _dish_blocked_by_vetoes(dish, user, squad, blind)
+            if veto:
+                blocked.append({"shop_id": shop_id, "shop_name": shop["name"],
+                                "dish": dish["name"], "why": veto})
+                continue
+            if cooldown_active and dish.get("heavy"):
+                blocked.append({"shop_id": shop_id, "shop_name": shop["name"],
+                                "dish": dish["name"],
+                                "why": f"heavy dish, cooldown active ({heavy_count} heavy in {COOLDOWN_WINDOW_DAYS}d)"})
+                continue
+            landed = int(dish["price"]) + fare
+            if landed > eff_cap:
+                blocked.append({"shop_id": shop_id, "shop_name": shop["name"],
+                                "dish": dish["name"],
+                                "why": f"Rs.{landed}/head over the Rs.{eff_cap} cap"})
+                continue
+            score = 100.0 - (landed / eff_cap * 30 if eff_cap > 0 else 30)
+            if tight:
+                score -= 10
+            if not verified:
+                score -= 5
+            if not dish.get("heavy") and not dish.get("fried"):
+                score += 5
+            if user.get("high_protein") and dish.get("protein"):
+                score += 5
+            score = max(0.0, min(100.0, round(score, 1)))
+            reasons = [f"Rs.{landed}/head ({travel_mode})"]
+            if travel_mode == "auto":
+                reasons.append(f"auto saves {shop['walk_mins'] - travel_mins} mins")
+            if dish.get("veg"):
+                reasons.append("veg")
+            if not dish.get("heavy") and not dish.get("fried"):
+                reasons.append("light")
+            if tight:
+                reasons.append(note)
+            if not verified:
+                reasons.append("Unverified availability" +
+                               (f" · last ping {mins_ago}m ago" if mins_ago is not None else " · no recent ping"))
+            if count == 1:
+                reasons.append("skipped once before — watching it")
+            candidates.append({
+                "type": "outside", "shop_id": shop_id, "shop_name": shop["name"],
+                "dish": dish["name"], "dish_id": dish["dish_id"],
+                "landed_cost": landed, "travel_mins": travel_mins,
+                "travel_mode": travel_mode, "score": score,
+                "tight": tight, "unverified": not verified,
+                "reasons": reasons,
+            })
+
+    candidates.sort(key=lambda c: (-c["score"], c["landed_cost"]))
+
+    # --- Assemble -----------------------------------------------------------
+    recommendation = None
+    alternatives: list[dict] = []
+    if mess_option is not None:
+        cheapest_out = min((c["landed_cost"] for c in candidates), default=None)
+        if cheapest_out is not None:
+            mess_option["reasons"].append(f"Saves Rs.{cheapest_out}/head vs the cheapest outside option")
+        recommendation = mess_option
+        alternatives = candidates
+        trace.append("Mess wins: Rs.0, meets every rule, and beats going out on cost.")
+    elif candidates:
+        recommendation = candidates[0]
+        alternatives = candidates[1:]
+        trace.append(f"Top outside pick: {recommendation['shop_name']} — {recommendation['dish']}.")
+    else:
+        trace.append("Nothing fits every rule — mess is out and every outside option is blocked.")
+
+    return {
+        "meal": meal,
+        "at": now.isoformat(),
+        "is_next_meal": is_next,
+        "budget": {
+            "allowance": allowance, "confirmed_spent": confirmed,
+            "unconfirmed": unconfirmed, "money_left": money_left,
+            "days_left": days_left, "safe_today": safe_today,
+            "reserve_today": reserve, "meal_cap": meal_cap,
+            "shortfall": shortfall, "rest_of_week_planned": planned_rest,
+            "rest_of_week_warning": rest_warning,
+        },
+        "group": {
+            "cap": eff_cap, "tightest": tightest_name,
+            "members": [{"name": m.get("name"), "cap": m.get("cap"),
+                         "source": m.get("source")} for m in squad],
+            "blind": bool(blind and blind.get("active")),
+        },
+        "cooldown": {"active": cooldown_active, "heavy_in_4_days": heavy_count},
+        "recommendation": recommendation,
+        "alternatives": alternatives,
+        "blocked": blocked,
+        "muted": muted_list,
+        "trace": trace,
+        "moments": moments,
+    }

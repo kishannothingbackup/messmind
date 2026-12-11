@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+messmind.db
+.env
+.DS_Store
