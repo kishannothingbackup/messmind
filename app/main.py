@@ -10,8 +10,9 @@ own timezone is.
 from __future__ import annotations
 
 import json
+import re
 import secrets
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -85,6 +86,18 @@ class DecideIn(BaseModel):
     at: str | None = None  # ISO datetime override (demo / testing)
 
 
+class ChatHistoryIn(BaseModel):
+    role: str = "user"
+    text: str = ""
+
+
+class ChatIn(BaseModel):
+    message: str
+    scenario: str | None = None
+    at: str | None = None  # ISO datetime override (demo / testing)
+    history: list[ChatHistoryIn] = []
+
+
 class RegisterIn(BaseModel):
     email: str
     password: str
@@ -134,8 +147,9 @@ def _find_dish(shop_id: str, dish_id: str, meal: str):
     return None, None
 
 
-def _decide(db: Session, at: str | None, scenario: str | None,
-             user_id: str):
+def _snapshot(db: Session, at: str | None, scenario: str | None,
+              user_id: str):
+    """Build the engine snapshot (seeded scenario or live DB)."""
     now = _now(at)
     user = store.get_or_create_user(db, user_id)
     scen = None
@@ -144,7 +158,12 @@ def _decide(db: Session, at: str | None, scenario: str | None,
         if not scen:
             raise HTTPException(400, f"unknown scenario: {scenario}")
         now = datetime.fromisoformat(scen["now"])
-    snap = store.build_snapshot(db, user, now, scen)
+    return store.build_snapshot(db, user, now, scen), now, user, scen
+
+
+def _run_decision(db: Session, snap: dict, now: datetime,
+                  user_id: str, scenario: str | None):
+    """Run the engine on a snapshot, log it, and explain it."""
     decision = decide(snap)
     db.add(store.DecisionLog(user_id=user_id, ts=now.isoformat(),
                              scenario=scenario,
@@ -152,6 +171,12 @@ def _decide(db: Session, at: str | None, scenario: str | None,
     db.commit()
     decision["explanation"] = llm.explain_decision(decision)
     return decision
+
+
+def _decide(db: Session, at: str | None, scenario: str | None,
+             user_id: str):
+    snap, now, user, scen = _snapshot(db, at, scenario, user_id)
+    return _run_decision(db, snap, now, user_id, scenario)
 
 
 # ---------------------------------------------------------------- routes
@@ -202,6 +227,216 @@ def today(scenario: str | None = None, at: str | None = None,
 def decide_endpoint(body: DecideIn, db: Session = Depends(get_db),
                     user_id: str = Depends(get_current_user)):
     return _decide(db, body.at, body.scenario, user_id)
+
+
+# ---------------------------------------------------------------- chat
+def _chat_context(decision: dict) -> dict:
+    """The compact decision the model is allowed to talk about."""
+    rec = decision.get("recommendation") or {}
+    return {
+        "meal": decision.get("meal"),
+        "recommendation": {"dish": rec.get("dish"), "shop": rec.get("shop_name"),
+                           "landed_cost": rec.get("landed_cost"),
+                           "type": rec.get("type")},
+        "alternatives": [{"dish": a.get("dish"), "shop": a.get("shop_name"),
+                          "landed_cost": a.get("landed_cost"),
+                          "travel_mins": a.get("travel_mins")}
+                         for a in decision.get("alternatives", [])[:6]],
+        "blocked": [{"dish": b.get("dish"), "shop": b.get("shop_name"),
+                     "why": b.get("why")}
+                    for b in decision.get("blocked", [])[:6]],
+        "budget": decision.get("budget", {}),
+    }
+
+
+def _budget_update_amount(message: str) -> int | None:
+    """Explicit 'update my money left to 850' phrasing: one number plus a
+    money word plus an update word. Only a fallback for when the model
+    did not already classify the message as a budget change — the model
+    is the primary reader, this just catches the exact phrasing."""
+    low = message.lower()
+    if not any(w in low for w in ("money left", "allowance", "money", "budget")):
+        return None
+    if not any(w in low for w in ("update", "set", "change", "make")):
+        return None
+    nums = [int(n.replace(",", "")) for n in re.findall(r"\d[\d,]*", low)]
+    nums = [n for n in nums if 0 <= n <= 100000]
+    return nums[0] if len(nums) == 1 else None
+
+
+def _swap_pick(decision: dict, pick: dict):
+    """Make an alternative the recommendation, keeping the old pick in
+    the alternatives so the user can go back."""
+    rec = decision.get("recommendation")
+    decision["alternatives"] = [a for a in decision.get("alternatives", [])
+                                if a is not pick]
+    if rec:
+        decision["alternatives"].append(rec)
+    decision["recommendation"] = pick
+    decision["explanation"] = llm.explain_decision(decision)
+
+
+def _pick_line(rec: dict) -> str:
+    return f"{rec.get('dish')} at {rec.get('shop_name')}, ₹{rec.get('landed_cost')} a head"
+
+
+def _chat_act(db: Session, snap: dict, now: datetime, user,
+              scenario: str | None, user_id: str, decision: dict,
+              intent: str, slots: dict, draft: str):
+    """Execute one chat intent deterministically. Returns
+    (reply, action, decision). For action intents the reply is composed
+    here from the executed outcome — the model's draft was written
+    before the action ran, so it cannot know the result. For plain
+    questions the model's own reply is returned unchanged."""
+    rec = decision.get("recommendation") or {}
+    budget = decision.get("budget", {})
+
+    if intent == "cheaper":
+        cur = rec.get("landed_cost")
+        cheaper = [a for a in decision.get("alternatives", [])
+                   if a.get("landed_cost") is not None
+                   and (cur is None or a["landed_cost"] < cur)]
+        if not cheaper:
+            return (f"{_pick_line(rec)} is already the cheapest fitting option — "
+                    "and the mess is ₹0 whenever it is serving.",
+                    {"type": "cheaper", "changed": False}, decision)
+        pick = min(cheaper, key=lambda a: a["landed_cost"])
+        saved = (cur or 0) - pick["landed_cost"]
+        _swap_pick(decision, pick)
+        return (f"Cheapest fitting pick is {_pick_line(pick)} — ₹{saved} less. "
+                "That's the pick now.",
+                {"type": "cheaper", "changed": True, "dish": pick["dish"],
+                 "shop": pick["shop_name"]}, decision)
+
+    if intent == "different":
+        alts = decision.get("alternatives", [])
+        if not alts:
+            return ("There's nothing else that fits every rule right now.",
+                    {"type": "different", "changed": False}, decision)
+        pick = alts[0]
+        _swap_pick(decision, pick)
+        return (f"Switched to {_pick_line(pick)}.",
+                {"type": "different", "changed": True, "dish": pick["dish"],
+                 "shop": pick["shop_name"]}, decision)
+
+    if intent == "skip":
+        if not rec:
+            return ("There's no current pick to skip.",
+                    {"type": "skip", "changed": False}, decision)
+        shop_id = rec.get("shop_id")
+        if scenario is None:
+            store.record_skip(db, user, shop_id,
+                              reason="chat: didn't feel like it")
+        # This conversation's re-pick excludes it now (rule 9's mute,
+        # applied to this decision only — the stored skip count stays
+        # honest at 1, and a second skip mutes it properly). The engine
+        # only consults skips for outside shops, so a skipped mess pick
+        # also needs the mess switched off for this re-decide.
+        snap.setdefault("skips", {})[shop_id] = {
+            "count": 2,
+            "muted_until": (now.date() + timedelta(days=store.SKIP_MUTE_DAYS)).isoformat(),
+            "hidden": False, "last_reason": "chat"}
+        if rec.get("type") == "mess":
+            snap["mess"] = {"available": False, "dishes": []}
+        new = _run_decision(db, snap, now, user_id, scenario)
+        new_rec = new.get("recommendation") or {}
+        if new_rec:
+            reply = (f"Noted — {rec.get('dish')} is off the list for now. "
+                     f"New pick: {_pick_line(new_rec)}.")
+        else:
+            reply = ("Noted — that's off the list. Nothing else fits every rule "
+                     "right now; the trace says why.")
+        return (reply, {"type": "skip", "changed": True,
+                        "skipped": rec.get("dish")}, new)
+
+    if intent == "set_allowance":
+        try:
+            target = int(slots.get("amount"))
+        except (TypeError, ValueError):
+            target = None
+        if target is None or target < 0 or target > 100000:
+            return ("Tell me the number in rupees — for example, "
+                    "'set my money left to 850'.",
+                    {"type": "set_allowance", "changed": False}, decision)
+        week = snap.get("week", {})
+        new_allowance = (target + int(week.get("confirmed_spent", 0))
+                         + int(week.get("unconfirmed", 0)))
+        if scenario is None:
+            user.weekly_allowance = new_allowance
+            db.commit()
+        snap["user"]["weekly_allowance"] = new_allowance
+        snap["week"]["weekly_allowance"] = new_allowance
+        new = _run_decision(db, snap, now, user_id, scenario)
+        nb = new.get("budget", {})
+        return (f"Done — money left is now ₹{nb.get('money_left')}. "
+                f"Safe today ₹{nb.get('safe_today')}, and this meal's cap is "
+                f"₹{nb.get('meal_cap')} a head.",
+                {"type": "set_allowance", "changed": True,
+                 "money_left": nb.get("money_left")}, new)
+
+    if intent == "veg":
+        snap["user"]["veg"] = True
+        new = _run_decision(db, snap, now, user_id, scenario)
+        new_rec = new.get("recommendation") or {}
+        if new_rec:
+            return (f"Veg only now — new pick: {_pick_line(new_rec)}.",
+                    {"type": "veg", "changed": True}, new)
+        return ("Nothing veg fits every rule right now — the trace says why.",
+                {"type": "veg", "changed": False}, new)
+
+    if intent == "faster":
+        pool = ([rec] if rec else []) + list(decision.get("alternatives", []))
+        pool = [p for p in pool if p.get("travel_mins") is not None]
+        if not pool:
+            return (draft, {"type": "faster", "changed": False}, decision)
+        pick = min(pool, key=lambda p: p["travel_mins"])
+        if pick is rec:
+            return (f"{_pick_line(rec)} is already the fastest — "
+                    f"{rec.get('travel_mins')} min by {rec.get('travel_mode')}.",
+                    {"type": "faster", "changed": False}, decision)
+        _swap_pick(decision, pick)
+        return (f"Fastest is {_pick_line(pick)} — {pick.get('travel_mins')} min by "
+                f"{pick.get('travel_mode')}. That's the pick now.",
+                {"type": "faster", "changed": True, "dish": pick["dish"],
+                 "shop": pick["shop_name"]}, decision)
+
+    # explain / budget / greeting / other: the model's own reply.
+    return (draft, {"type": intent, "changed": False}, decision)
+
+
+@app.post("/api/chat")
+def chat(body: ChatIn, db: Session = Depends(get_db),
+         user_id: str = Depends(get_current_user)):
+    """Real AI chat: Gemini reads the message against the live decision
+    and says what the user wants; the server then executes it with the
+    engine's own numbers. The model never invents a shop, a price or a
+    pick. If the model cannot be reached, this returns 502 instead of a
+    canned answer."""
+    msg = (body.message or "").strip()
+    if not msg:
+        raise HTTPException(400, "empty message")
+    if len(msg) > 500:
+        raise HTTPException(400, "message too long")
+    snap, now, user, scen = _snapshot(db, body.at, body.scenario, user_id)
+    decision = _run_decision(db, snap, now, user_id, body.scenario)
+    parsed = llm.understand_chat(
+        msg, _chat_context(decision),
+        [{"role": h.role, "text": h.text} for h in body.history])
+    if parsed is None:
+        raise HTTPException(
+            502, "AI unavailable right now — the model could not be reached. "
+                 "Try again in a moment.")
+    intent = parsed["intent"]
+    slots = parsed.get("slots") or {}
+    if intent == "other":
+        amount = _budget_update_amount(msg)
+        if amount is not None:
+            intent, slots = "set_allowance", {"amount": amount}
+    reply, action, decision = _chat_act(
+        db, snap, now, user, body.scenario, user_id, decision,
+        intent, slots, parsed["reply"])
+    return {"reply": reply, "intent": intent, "action": action,
+            "decision": decision}
 
 
 @app.get("/api/scenarios")

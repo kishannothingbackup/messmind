@@ -75,6 +75,71 @@ def _maybe_polish(text: str) -> str:
         return text
 
 
+CHAT_INTENTS = ("cheaper", "different", "skip", "set_allowance", "veg",
+                "faster", "explain", "budget", "greeting", "other")
+
+
+def understand_chat(message: str, context: dict,
+                    history: list | None = None) -> dict | None:
+    """Ask Gemini what the user wants in a chat message.
+
+    Returns {"intent": ..., "slots": {...}, "reply": ...} or None when the
+    model is unavailable (no key, timeout, bad JSON). The caller must
+    treat None as "AI unavailable" — never answer with a canned reply
+    and pretend the model said it. The model only classifies and drafts;
+    the server executes every action deterministically from the engine's
+    own numbers, so a reply can never invent a shop, a price or a pick.
+    """
+    if not GEMINI_API_KEY:
+        return None
+    import json as _json
+    hist = "\n".join(f"{h.get('role', 'user')}: {h.get('text', '')}"
+                     for h in (history or [])[-4:])
+    prompt = (
+        "You are MessMind, a campus eating steward. Answer in 1-3 short plain sentences. "
+        "Use ONLY the numbers, shops, dishes and prices in the context below. Never invent "
+        "a shop, dish, price or fact. If the user asks for something you cannot do from this "
+        "context, say so plainly.\n\n"
+        f"CONTEXT (JSON): {_json.dumps(context)}\n\n"
+        f"RECENT CHAT:\n{hist or '(none)'}\n\n"
+        f"USER: {message}\n\n"
+        "Reply with ONLY a JSON object, no other text: "
+        '{"intent": one of cheaper|different|skip|set_allowance|veg|faster|explain|budget|greeting|other, '
+        '"slots": {"amount": number or null, "dish": string or null}, '
+        '"reply": "your 1-3 sentence reply"}. '
+        "Intent guide: cheaper = wants a lower-priced option; different = wants another option "
+        "without rejecting this one; skip = explicitly rejects the current pick (does not want it, "
+        "not feeling it, hates it); set_allowance = wants to change the money left or weekly "
+        "allowance (put the rupee number in slots.amount, resolving it from the recent chat if "
+        "the message only says 'update it'); veg = vegetarian only; faster = quickest or nearest; "
+        "explain = why this pick; budget = how the money stands; greeting = hello; other = anything else."
+    )
+    try:
+        import httpx
+        resp = httpx.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}",
+            json={"contents": [{"parts": [{"text": prompt}]}]},
+            timeout=20.0)
+        data = resp.json()
+        text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        if text.startswith("```"):  # tolerate a fenced code block
+            text = text.strip("`").strip()
+            if text.lower().startswith("json"):
+                text = text[4:].strip()
+        parsed = _json.loads(text)
+        intent = str(parsed.get("intent", "other"))
+        if intent not in CHAT_INTENTS:
+            intent = "other"
+        reply = str(parsed.get("reply", "")).strip()
+        if not reply:
+            return None
+        return {"intent": intent, "slots": parsed.get("slots") or {},
+                "reply": reply}
+    except Exception:
+        return None
+
+
 def probe_llm(model: str | None = None) -> dict:
     """One minimal Gemini call, reporting only the outcome category.
 
