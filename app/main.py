@@ -172,7 +172,7 @@ def api_info():
 
 
 @app.get("/api/health")
-def health(probe: bool = False):
+def health(probe: bool = False, model: str | None = None):
     # Probe the database too: a plain {"ok": true} hides a dead store,
     # which is exactly how a 500 on /api/today went unnoticed at first.
     # The error text never contains credentials (libpq reports host/db/user
@@ -187,7 +187,7 @@ def health(probe: bool = False):
     out = {"ok": True, "llm": bool(llm.GEMINI_API_KEY),
            "db": db_status, "db_error": db_error}
     if probe:
-        out["llm_probe"] = llm.probe_llm()
+        out["llm_probe"] = llm.probe_llm(model)
     return out
 
 
