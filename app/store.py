@@ -1,0 +1,331 @@
+"""MessMind state store.
+
+SQLAlchemy over DATABASE_URL (Postgres on Neon in production) with a
+SQLite file fallback for local dev. Serverless-safe: NullPool for
+Postgres so no connection is held between invocations.
+
+State is event-shaped: money comes from meal events (committed vs
+confirmed), skips from skip records, habits are seeded facts the LLM
+layer will eventually refresh. The engine always receives a plain
+snapshot dict — it never touches the database.
+"""
+from __future__ import annotations
+
+import os
+from datetime import date, datetime, timedelta
+
+from sqlalchemy import (Boolean, Column, DateTime, ForeignKey, Integer,
+                        String, Text, create_engine)
+from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.pool import NullPool
+
+from . import seed_data
+
+# Must match engine.SKIP_MUTE_DAYS — one rule, one number, two files.
+SKIP_MUTE_DAYS = 7
+
+Base = declarative_base()
+
+
+class User(Base):
+    __tablename__ = "users"
+    id = Column(String, primary_key=True)          # e.g. "demo"
+    name = Column(String, default="Kishan")
+    weekly_allowance = Column(Integer, default=750)
+    veg = Column(Boolean, default=False)
+    no_deep_fried = Column(Boolean, default=False)
+    high_protein = Column(Boolean, default=False)
+    heavy_frequency = Column(String, default="sometimes")
+    week_start = Column(String, default="2026-12-14")  # Monday, ISO date
+    next_class_at = Column(String, nullable=True)       # ISO datetime
+    eating_mins = Column(Integer, default=15)
+
+
+class MealEvent(Base):
+    __tablename__ = "meal_events"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String, ForeignKey("users.id"))
+    ts = Column(String)                            # ISO datetime
+    meal = Column(String)                          # breakfast | lunch | dinner
+    shop_id = Column(String)
+    dish_id = Column(String)
+    dish_name = Column(String)
+    cost = Column(Integer)
+    heavy = Column(Boolean, default=False)
+    # committed (tapped "Going here", money provisionally out) ->
+    # confirmed (lazy check-in said yes) | reversed ("Ate mess" / adjusted)
+    status = Column(String, default="committed")
+
+
+class SkipRecord(Base):
+    __tablename__ = "skip_records"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String, ForeignKey("users.id"))
+    shop_id = Column(String)
+    count = Column(Integer, default=0)
+    muted_until = Column(String, nullable=True)    # ISO date
+    hidden = Column(Boolean, default=False)
+    last_reason = Column(String, nullable=True)
+
+
+class SquadMember(Base):
+    __tablename__ = "squad_members"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String, ForeignKey("users.id"))
+    name = Column(String)
+    cap = Column(Integer)
+    source = Column(String, default="dated")       # live | dated
+    set_days_ago = Column(Integer, default=0)
+    veg = Column(Boolean, default=False)
+    no_deep_fried = Column(Boolean, default=False)
+
+
+class BlindSession(Base):
+    __tablename__ = "blind_sessions"
+    id = Column(String, primary_key=True)          # short code
+    user_id = Column(String, ForeignKey("users.id"))
+    anon_min_cap = Column(Integer)
+    anon_veg = Column(Boolean, default=False)
+    anon_no_deep_fried = Column(Boolean, default=False)
+    active = Column(Boolean, default=True)
+    created_at = Column(String)
+
+
+class Ping(Base):
+    __tablename__ = "pings"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    shop_id = Column(String)
+    status = Column(String)                        # open | closed | crowded
+    mins_ago = Column(Integer, default=0)
+    created_at = Column(String)
+
+
+class DecisionLog(Base):
+    __tablename__ = "decision_log"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String)
+    ts = Column(String)
+    scenario = Column(String, nullable=True)
+    decision_json = Column(Text)
+
+
+def _database_url() -> str:
+    url = os.environ.get("DATABASE_URL", "")
+    if url:
+        return url
+    return "sqlite:///./messmind.db"
+
+
+def now_ist() -> datetime:
+    """All product clocks are Asia/Kolkata — the server's own timezone
+    is irrelevant (Vercel runs UTC). Naive IST datetime throughout."""
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+
+
+def get_engine():
+    url = _database_url()
+    kwargs: dict = {}
+    if url.startswith("sqlite"):
+        kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
+    else:
+        kwargs["poolclass"] = NullPool
+    return create_engine(url, **kwargs)
+
+
+_engine = None
+_Session = None
+
+
+def session():
+    global _engine, _Session
+    if _engine is None:
+        _engine = get_engine()
+        Base.metadata.create_all(_engine)
+        _Session = sessionmaker(bind=_engine)
+    return _Session()
+
+
+# ---------------------------------------------------------------- helpers
+def get_or_create_user(db, user_id: str = "demo") -> User:
+    user = db.query(User).filter_by(id=user_id).first()
+    if not user:
+        user = User(id=user_id)
+        db.add(user)
+        db.commit()
+        for m in seed_data.DEFAULT_SQUAD:
+            db.add(SquadMember(user_id=user_id, name=m["name"], cap=m["cap"],
+                               source=m["source"], set_days_ago=m["set_days_ago"],
+                               veg=m["veg"], no_deep_fried=m["no_deep_fried"]))
+        db.commit()
+    return user
+
+
+def _week_bounds(user: User, now: datetime):
+    start = date.fromisoformat(user.week_start)
+    days_left = max(1, 7 - (now.date() - start).days)
+    return start, days_left
+
+
+def week_numbers(db, user: User, now: datetime):
+    """Confirmed / unconfirmed spend this week, from meal events."""
+    start, days_left = _week_bounds(user, now)
+    events = db.query(MealEvent).filter_by(user_id=user.id).all()
+    confirmed = sum(e.cost for e in events
+                    if e.status == "confirmed" and
+                    datetime.fromisoformat(e.ts).date() >= start)
+    unconfirmed = sum(e.cost for e in events
+                      if e.status == "committed" and
+                      datetime.fromisoformat(e.ts).date() >= start)
+    return {"confirmed_spent": confirmed, "unconfirmed": unconfirmed,
+            "days_left": days_left, "week_start": user.week_start}
+
+
+def recent_history(db, user: User, now: datetime, days: int = 7):
+    cutoff = (now - timedelta(days=days)).date()
+    events = db.query(MealEvent).filter_by(user_id=user.id).all()
+    out = []
+    for e in events:
+        d = datetime.fromisoformat(e.ts).date()
+        if d >= cutoff and e.status in ("confirmed", "committed"):
+            out.append({"date": d.isoformat(), "meal": e.meal, "heavy": bool(e.heavy),
+                        "cost": e.cost, "shop_id": e.shop_id})
+    return out
+
+
+def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) -> dict:
+    """Assemble the plain dict the engine consumes.
+
+    With a scenario, state comes from the seeded demo state instead of
+    the database (the context-shift simulator). Without one, from live DB.
+    """
+    if scenario:
+        week_start = date.fromisoformat(scenario["week_start"])
+        days_left = max(1, 7 - (now.date() - week_start).days)
+        mess_dishes = seed_data.MESS_TIMETABLE.get(now.weekday(), {}).get(
+            _meal_for(now), [])
+        return {
+            "now": now.isoformat(),
+            "user": {"weekly_allowance": scenario["weekly_allowance"],
+                     "veg": False, "no_deep_fried": False, "high_protein": False,
+                     "next_class_at": scenario.get("next_class_at"),
+                     "eating_mins": 15},
+            "week": {"weekly_allowance": scenario["weekly_allowance"],
+                     "confirmed_spent": scenario["confirmed_spent"],
+                     "unconfirmed": sum(c["amount"] for c in scenario.get("pending_commits", [])),
+                     "days_left": days_left},
+            "history": scenario.get("history", []),
+            "mess": {"available": bool(mess_dishes), "dishes": mess_dishes},
+            "squad": scenario.get("squad", []),
+            "blind": None,
+            "catalog": seed_data.EATERIES,
+            "pings": scenario.get("pings", {}),
+            "habits": seed_data.WEEKDAY_HABITS,
+            "skips": {},
+        }
+
+    wn = week_numbers(db, user, now)
+    from .engine import resolve_meal
+    meal, _ = resolve_meal(now)
+    mess_dishes = seed_data.MESS_TIMETABLE.get(now.weekday(), {}).get(meal, [])
+    skips = {}
+    for s in db.query(SkipRecord).filter_by(user_id=user.id).all():
+        skips[s.shop_id] = {"count": s.count, "muted_until": s.muted_until,
+                            "hidden": bool(s.hidden), "last_reason": s.last_reason}
+    pings = {}
+    for p in db.query(Ping).all():
+        pings[p.shop_id] = {"status": p.status, "mins_ago": p.mins_ago}
+    blind = db.query(BlindSession).filter_by(user_id=user.id, active=True).first()
+    return {
+        "now": now.isoformat(),
+        "user": {"weekly_allowance": user.weekly_allowance, "veg": bool(user.veg),
+                 "no_deep_fried": bool(user.no_deep_fried),
+                 "high_protein": bool(user.high_protein),
+                 "next_class_at": user.next_class_at, "eating_mins": user.eating_mins},
+        "week": {"weekly_allowance": user.weekly_allowance,
+                 "confirmed_spent": wn["confirmed_spent"],
+                 "unconfirmed": wn["unconfirmed"], "days_left": wn["days_left"]},
+        "history": recent_history(db, user, now),
+        "mess": {"available": bool(mess_dishes), "dishes": mess_dishes},
+        "squad": [{"name": m.name, "cap": m.cap, "source": m.source,
+                   "set_days_ago": m.set_days_ago, "veg": bool(m.veg),
+                   "no_deep_fried": bool(m.no_deep_fried)}
+                  for m in db.query(SquadMember).filter_by(user_id=user.id).all()],
+        "blind": ({"active": True, "anon_min_cap": blind.anon_min_cap,
+                   "anon_veg": bool(blind.anon_veg),
+                   "anon_no_deep_fried": bool(blind.anon_no_deep_fried)}
+                  if blind else None),
+        "catalog": seed_data.EATERIES,
+        "pings": pings,
+        "habits": seed_data.WEEKDAY_HABITS,
+        "skips": skips,
+    }
+
+
+def _meal_for(now: datetime) -> str:
+    from .engine import resolve_meal
+    meal, _ = resolve_meal(now)
+    return meal
+
+
+# ---------------------------------------------------------------- state ops
+def commit_meal(db, user: User, now: datetime, shop_id: str, dish_id: str,
+                dish_name: str, cost: int, heavy: bool, meal: str) -> MealEvent:
+    ev = MealEvent(user_id=user.id, ts=now.isoformat(), meal=meal,
+                   shop_id=shop_id, dish_id=dish_id, dish_name=dish_name,
+                   cost=cost, heavy=heavy, status="committed")
+    db.add(ev)
+    db.commit()
+    return ev
+
+
+def check_in(db, user: User, commit_id: int, outcome: str, amount: int | None = None):
+    """outcome: confirmed | ate_mess | adjusted. Returns the event or None."""
+    ev = db.query(MealEvent).filter_by(id=commit_id, user_id=user.id).first()
+    if not ev or ev.status != "committed":
+        return None
+    if outcome == "confirmed":
+        ev.status = "confirmed"
+    elif outcome == "ate_mess":
+        ev.status = "reversed"   # provisional deduction is undone
+    elif outcome == "adjusted":
+        ev.status = "confirmed"
+        if amount is not None:
+            ev.cost = int(amount)
+    else:
+        return None
+    db.commit()
+    return ev
+
+
+def record_skip(db, user: User, shop_id: str, reason: str | None = None,
+                now: datetime | None = None):
+    """Rule 9: 1st skip = note, 2nd = 7-day mute (+ why), 3rd = hide."""
+    now = now or now_ist()
+    rec = db.query(SkipRecord).filter_by(user_id=user.id, shop_id=shop_id).first()
+    if not rec:
+        rec = SkipRecord(user_id=user.id, shop_id=shop_id, count=0)
+        db.add(rec)
+    rec.count += 1
+    if reason:
+        rec.last_reason = reason
+    if rec.count == 2:
+        rec.muted_until = (now.date() + timedelta(days=SKIP_MUTE_DAYS)).isoformat()
+    if rec.count >= 3:
+        rec.hidden = True
+    db.commit()
+    return rec
+
+
+def reset_user(db, user: User):
+    for model in (MealEvent, SkipRecord, SquadMember, BlindSession, DecisionLog):
+        db.query(model).filter_by(user_id=user.id).delete()
+    db.query(Ping).delete()  # pings are global, per shop — no user_id
+    user.weekly_allowance = 750
+    user.week_start = date.today().isoformat()
+    db.commit()
+    for m in seed_data.DEFAULT_SQUAD:
+        db.add(SquadMember(user_id=user.id, name=m["name"], cap=m["cap"],
+                           source=m["source"], set_days_ago=m["set_days_ago"],
+                           veg=m["veg"], no_deep_fried=m["no_deep_fried"]))
+    db.commit()

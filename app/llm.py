@@ -1,0 +1,87 @@
+"""MessMind LLM layer — narration and pattern reading only.
+
+The engine decides; the model explains. Hard limits are never computed
+here. With no GEMINI_API_KEY set, everything falls back to honest
+template sentences built from the engine's own trace — the app must
+work with the LLM down.
+"""
+from __future__ import annotations
+
+import os
+
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_MODEL = "gemini-2.0-flash"
+
+
+def narrate_learning(shop_name: str, reason: str | None) -> str:
+    """What the app says after a skip-why. Template first, LLM if available."""
+    reason_map = {
+        "too_far": f"Got it — {shop_name} is too far for you before 2pm classes. "
+                   "I'll stop suggesting it when time is tight.",
+        "too_costly": f"Got it — {shop_name} is too costly for your week. "
+                      "I'll keep it out until your budget loosens up.",
+        "didnt_like": f"Got it — you didn't like {shop_name}. "
+                      "I'll stop pushing it and learn what you do like.",
+        "friends_no": f"Got it — your friends didn't want {shop_name}. "
+                      "I'll weigh the group harder next time.",
+    }
+    text = reason_map.get(reason or "",
+                          f"Got it — noted about {shop_name}. I'll adjust what I suggest.")
+    return _maybe_polish(text)
+
+
+def explain_decision(decision: dict) -> str:
+    """One or two plain sentences from the engine's trace."""
+    rec = decision.get("recommendation")
+    budget = decision.get("budget", {})
+    if not rec:
+        text = "Nothing fits every rule right now — every option is blocked, and the trace says why."
+        return _maybe_polish(text)
+    if rec["type"] == "mess":
+        saving = ""
+        cheapest = min((c["landed_cost"] for c in decision.get("alternatives", [])),
+                       default=None)
+        if cheapest:
+            saving = f" It saves you Rs.{cheapest} a head over eating out."
+        text = (f"Mess wins today — {rec['dish']} for Rs.0.{saving} "
+                f"You have Rs.{budget.get('money_left')} left for "
+                f"{budget.get('days_left')} days.")
+    else:
+        reasons = "; ".join(rec.get("reasons", [])[:2])
+        text = (f"{rec['shop_name']} — {rec['dish']} at Rs.{rec['landed_cost']} a head "
+                f"({reasons}). Safe today is Rs.{budget.get('safe_today')}.")
+    return _maybe_polish(text)
+
+
+def _maybe_polish(text: str) -> str:
+    """If a key exists, let the model rephrase in one warm sentence.
+    Any failure, timeout or empty reply returns the template unchanged."""
+    if not GEMINI_API_KEY:
+        return text
+    try:
+        import httpx
+        resp = httpx.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}",
+            json={"contents": [{"parts": [{"text": (
+                "Rephrase this app message in one warm, plain sentence, "
+                "keeping every number and fact exactly as written. "
+                "Do not add new facts, shops, prices or claims.\n\n" + text)}]}]},
+            timeout=5.0)
+        data = resp.json()
+        out = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        return out or text
+    except Exception:
+        return text
+
+
+def infer_habits(meal_events: list) -> dict:
+    """Weekday dinner-out pattern, from real meal history.
+
+    v1: the seeded habits stand until enough history exists; the LLM
+    inference is wired to run only when a key is set and 14+ events
+    exist. Until then this returns None and the caller keeps seeds.
+    """
+    if not GEMINI_API_KEY or len(meal_events) < 14:
+        return None
+    return None  # inference prompt lives here once history is real
