@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
-GEMINI_MODEL = "gemini-2.0-flash"
+GEMINI_MODEL = "gemini-3.8-flash"  # 11 Dec 2026: gemini-2.0-flash retired by Google (404); error message itself names 3.8-flash as the replacement
 
 
 def narrate_learning(shop_name: str, reason: str | None) -> str:

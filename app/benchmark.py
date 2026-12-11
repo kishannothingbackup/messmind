@@ -17,6 +17,7 @@ import re
 
 from . import seed_data
 from .engine import decide
+from .llm import GEMINI_MODEL
 
 CATEGORIES = ["mess_parity", "budget_commit", "class_cutoff",
               "skip_memory", "stale_ping", "multi_rule"]
@@ -324,7 +325,7 @@ def _call_llm(prompt: str) -> str | None:
         import httpx
         resp = httpx.post(
             "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-2.0-flash:generateContent?key={key}",
+            f"{GEMINI_MODEL}:generateContent?key={key}",
             json={"contents": [{"parts": [{"text": prompt}]}]}, timeout=20.0)
         return resp.json()["candidates"][0]["content"]["parts"][0]["text"]
     except Exception:
