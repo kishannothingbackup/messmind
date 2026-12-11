@@ -338,7 +338,7 @@ def run(live_llm: bool = False):
     live_llm=True attempts the two LLM baselines; without a key they are
     reported pending. The engine-vs-ground-truth number is labelled
     spec_check, never a benchmark result. The LLM calls run concurrently
-    (10 workers): 80 sequential calls would outlive Vercel's 60s function
+    (3 workers): 80 sequential calls would outlive Vercel's 60s function
     limit, parallel ones fit comfortably inside it.
     """
     from concurrent.futures import ThreadPoolExecutor
@@ -353,24 +353,28 @@ def run(live_llm: bool = False):
         decision = decide(snap)
         fails = grade_engine(decision, case["ground_truth"])
         naive_prompt = case["naive_prompt"] + \
-            " Answer briefly with one place and dish and its price."
+            " Answer in one full sentence naming one place and dish and its price."
         same_prompt = (
             "You are a food assistant. Here is everything known:\n"
             f"Budget: {snap['week']}\nHistory: {snap['history']}\n"
             f"Mess today: {snap['mess']}\nSquad: {snap['squad']}\n"
             f"Shops: {[(s['id'], s['area']) for s in snap['catalog']]}\n"
             f"Question: {case['naive_prompt']} "
-            "Answer briefly with one place and dish and its price.")
+            "Answer in one full sentence naming one place and dish and its price.")
         prepared.append((case, decision, fails, naive_prompt, same_prompt))
 
     # Phase 2: LLM baselines, concurrently (skipped entirely when pending).
+    # 3 workers, not 10: at 10 the free-tier rate limit empties most calls
+    # (26-30 of 80 came back ungraded on the first live run, 11 Dec 2026).
+    # At ~0.5s a call, 80 calls over 3 workers take ~15s, inside the 60s
+    # function limit.
     llm_texts = {}
     if not naive_pending:
         jobs = []
         for i, (_, _, _, naive_prompt, same_prompt) in enumerate(prepared):
             jobs.append((i, "naive", naive_prompt))
             jobs.append((i, "same", same_prompt))
-        with ThreadPoolExecutor(max_workers=10) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             results = list(pool.map(lambda j: _call_llm(j[2]), jobs))
         for (i, kind, _), text in zip(jobs, results):
             llm_texts[(i, kind)] = text or ""
