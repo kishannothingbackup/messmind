@@ -403,6 +403,11 @@ def run(live_llm: bool = False):
             "id": case["id"], "category": case["category"],
             "engine_failures": fails,
             "naive_failures": naive_fails, "same_inputs_failures": same_fails,
+            # Raw replies (truncated) so an ungraded case can be audited:
+            # empty means the call itself failed, short means the model
+            # answered too tersely to check. Never contains the key.
+            "naive_reply": (llm_texts.get((i, "naive"), "") or "")[:150],
+            "same_reply": (llm_texts.get((i, "same"), "") or "")[:150],
         })
 
     total = len(cases)
