@@ -16,6 +16,7 @@ from datetime import datetime
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from . import benchmark as bench
@@ -133,7 +134,19 @@ def root():
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "llm": bool(llm.GEMINI_API_KEY)}
+    # Probe the database too: a plain {"ok": true} hides a dead store,
+    # which is exactly how a 500 on /api/today went unnoticed at first.
+    # The error text never contains credentials (libpq reports host/db/user
+    # only), but keep it short anyway.
+    db_status, db_error = "ok", None
+    try:
+        db = store.session()
+        db.execute(text("SELECT 1"))
+        db.close()
+    except Exception as exc:  # noqa: BLE001 - surfaced in health only
+        db_status, db_error = "error", str(exc)[:300]
+    return {"ok": True, "llm": bool(llm.GEMINI_API_KEY),
+            "db": db_status, "db_error": db_error}
 
 
 @app.get("/api/today")

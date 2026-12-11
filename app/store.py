@@ -110,7 +110,9 @@ class DecisionLog(Base):
 
 
 def _database_url() -> str:
-    url = os.environ.get("DATABASE_URL", "")
+    # strip(): a copy-pasted connection string often carries a trailing
+    # space/newline, which breaks libpq parsing entirely.
+    url = os.environ.get("DATABASE_URL", "").strip()
     if url:
         return url
     return "sqlite:///./messmind.db"
