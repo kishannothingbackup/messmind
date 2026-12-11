@@ -336,42 +336,64 @@ def run(live_llm: bool = False):
 
     live_llm=True attempts the two LLM baselines; without a key they are
     reported pending. The engine-vs-ground-truth number is labelled
-    spec_check, never a benchmark result.
+    spec_check, never a benchmark result. The LLM calls run concurrently
+    (10 workers): 80 sequential calls would outlive Vercel's 60s function
+    limit, parallel ones fit comfortably inside it.
     """
+    from concurrent.futures import ThreadPoolExecutor
+
     cases = build_cases()
-    per_case = []
-    engine_failures = 0
-    naive_failures = 0
-    same_failures = 0
     naive_pending = not live_llm or not os.environ.get("GEMINI_API_KEY")
 
+    # Phase 1: engine decisions (pure, fast) + the two prompts per case.
+    prepared = []
     for case in cases:
         snap = copy.deepcopy(case["snapshot"])
         decision = decide(snap)
         fails = grade_engine(decision, case["ground_truth"])
+        naive_prompt = case["naive_prompt"] + \
+            " Answer briefly with one place and dish and its price."
+        same_prompt = (
+            "You are a food assistant. Here is everything known:\n"
+            f"Budget: {snap['week']}\nHistory: {snap['history']}\n"
+            f"Mess today: {snap['mess']}\nSquad: {snap['squad']}\n"
+            f"Shops: {[(s['id'], s['area']) for s in snap['catalog']]}\n"
+            f"Question: {case['naive_prompt']} "
+            "Answer briefly with one place and dish and its price.")
+        prepared.append((case, decision, fails, naive_prompt, same_prompt))
+
+    # Phase 2: LLM baselines, concurrently (skipped entirely when pending).
+    llm_texts = {}
+    if not naive_pending:
+        jobs = []
+        for i, (_, _, _, naive_prompt, same_prompt) in enumerate(prepared):
+            jobs.append((i, "naive", naive_prompt))
+            jobs.append((i, "same", same_prompt))
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            results = list(pool.map(lambda j: _call_llm(j[2]), jobs))
+        for (i, kind, _), text in zip(jobs, results):
+            llm_texts[(i, kind)] = text or ""
+
+    # Phase 3: assemble.
+    per_case = []
+    engine_failures = 0
+    naive_failures = 0
+    same_failures = 0
+    for i, (case, decision, fails, _, _) in enumerate(prepared):
         if fails:
             engine_failures += 1
-
-        naive_fails = ["pending"] if naive_pending else None
-        same_fails = ["pending"] if naive_pending else None
-        if not naive_pending:
-            naive_text = _call_llm(case["naive_prompt"] +
-                " Answer briefly with one place and dish and its price.")
-            naive_fails = _grade_llm_text(naive_text or "", case["ground_truth"])
+        if naive_pending:
+            naive_fails = ["pending"]
+            same_fails = ["pending"]
+        else:
+            naive_fails = _grade_llm_text(llm_texts.get((i, "naive"), ""),
+                                          case["ground_truth"])
             if naive_fails and naive_fails != ["ungraded"]:
                 naive_failures += 1
-            same_prompt = (
-                "You are a food assistant. Here is everything known:\n"
-                f"Budget: {snap['week']}\nHistory: {snap['history']}\n"
-                f"Mess today: {snap['mess']}\nSquad: {snap['squad']}\n"
-                f"Shops: {[(s['id'], s['area']) for s in snap['catalog']]}\n"
-                f"Question: {case['naive_prompt']} "
-                "Answer briefly with one place and dish and its price.")
-            same_text = _call_llm(same_prompt)
-            same_fails = _grade_llm_text(same_text or "", case["ground_truth"])
+            same_fails = _grade_llm_text(llm_texts.get((i, "same"), ""),
+                                         case["ground_truth"])
             if same_fails and same_fails != ["ungraded"]:
                 same_failures += 1
-
         per_case.append({
             "id": case["id"], "category": case["category"],
             "engine_failures": fails,
