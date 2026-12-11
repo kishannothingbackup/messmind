@@ -61,7 +61,16 @@ Money maths: `money_left = allowance − confirmed − unconfirmed`;
 | `POST /api/onboarding` | 3-question cold start |
 | `GET/POST /api/squad` · `POST /api/squad/blind` | Presets + blind session |
 | `POST /api/ping` | Crowd availability ping |
+| `POST /api/auth/register` · `/api/auth/login` | Email + password accounts; returns a bearer token |
+| `GET /api/auth/me` · `POST /api/auth/logout` | Who is signed in; revoke the token |
 | `POST /api/benchmark/run?live=true` | 40-case benchmark |
+
+Accounts are real: passwords are PBKDF2-hashed, tokens are opaque
+random strings stored only as hashes, each account gets its own week,
+squad and history. No token → the shared `demo` user (what the demo
+page and a first-time judge see); a bad token → 401, never silently
+demo. The demo page has a small login box; the token lives in the
+browser's local storage.
 
 Every decision response carries `recommendation`, `alternatives`,
 `blocked` (each with a why), `budget`, `trace` and the six `moments`
@@ -74,12 +83,26 @@ narration polish and the live benchmark baselines. Without it, templates
 answer and the baselines report pending. The engine never waits on the
 model and the model never invents a shop, price, or budget number.
 
-## Data
+## Data — provenance (11 Dec 2026)
 
 `app/seed_data.py` holds the eatery catalog, mess timetable, weekday
-habits and demo scenarios. **All names/prices are seeded demo
-placeholders, not verified real data.** Real CUSAT eateries swap in by
-editing that file only.
+habits and demo scenarios. The catalog is now **real CUSAT eateries**
+researched from public listings (Skip Menu, Justdial, Magicpin, Zomato,
+al-taza.com) — see the per-shop comments in the file for the source of
+every price. Three honesty tiers:
+
+- **Verified** — the outlet's own menu or a consistent aggregator
+  listing (Al Taza, Kismath, Hotel Sree Aryaas, Pallath).
+- **Approximate** — chain menu from another outlet, or review-reported
+  (Thaal Kitchen, Dindigul Thalappakatti, Biriyani Souq's ~₹100 biriyani).
+- **Estimate** — no current public price found; conservative figure
+  inside the listing's range (CUSAT Restaurant only — verify on foot).
+
+Still not real: the **mess timetable** (no Sreepadam menu is published
+anywhere — needs a photo of the hostel notice board) and seven shops
+found but unpriced (CAFE CUSAT, Pathirakozhi, Grill B, Navya Bake Shop,
+Al Fouz Bakery, Le Hayat, Falafil Dubai). No juice-corner entry exists:
+no standalone juice shop with a public menu was found near campus.
 
 ## Deploy (Vercel)
 
@@ -91,7 +114,9 @@ optional.
 
 ## Known limits (honest)
 
-- Single demo user (`demo`) — no multi-user auth yet.
 - Habits are seeded; LLM inference from real history is stubbed.
 - Benchmark engine number is a spec check, not a measured result.
-- Shop data is placeholder until verified on the ground.
+- Mess timetable is a placeholder until the real one is photographed;
+  CUSAT Restaurant prices are estimates until checked on foot.
+- Thaal Kitchen / Thalappakatti prices are chain prices, not this
+  outlet's own list; Biriyani Souq's ₹100 is review-reported.

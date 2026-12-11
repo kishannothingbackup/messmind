@@ -15,6 +15,9 @@
   .scenarios button { flex: 1 1 40%; padding: 10px 8px; border: 1px solid #c9bda9;
     border-radius: 10px; background: #fff; font-size: 14px; cursor: pointer; }
   .scenarios button.active { background: #291c0e; color: #f6f4ef; border-color: #291c0e; }
+  #auth button { padding: 8px 12px; border: 1px solid #c9bda9; border-radius: 8px;
+    background: #fff; font-size: 14px; cursor: pointer; }
+  #auth input { padding: 8px; border: 1px solid #c9bda9; border-radius: 8px; font-size: 14px; }
   .card { background: #fff; border: 1px solid #e2d9c8; border-radius: 12px;
           padding: 14px; margin-bottom: 12px; }
   .card h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em;
@@ -44,6 +47,21 @@
   <p class="sub">Weekly campus eating steward — live demo of the decision engine.
      Shops, prices and mess menu are seeded demo data, not verified yet.</p>
 
+  <div class="card" id="auth">
+    <h2>Your account</h2>
+    <div id="auth-status" class="muted">Demo mode — decisions use the shared demo week.</div>
+    <div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">
+      <input id="auth-email" type="email" placeholder="email" style="flex:1 1 140px;">
+      <input id="auth-pass" type="password" placeholder="password (6+ chars)" style="flex:1 1 140px;">
+    </div>
+    <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+      <button id="auth-register">Create account</button>
+      <button id="auth-login">Log in</button>
+      <button id="auth-demo">Use demo</button>
+    </div>
+    <p class="muted" id="auth-msg"></p>
+  </div>
+
   <div class="scenarios">
     <button data-scenario="monday">Monday · fresh week</button>
     <button data-scenario="thursday">Thursday · tight + cooldown</button>
@@ -72,13 +90,54 @@ const MOMENT_LABELS = {
 function esc(s){ return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function money(n){ return '₹' + (n ?? 0); }
 
+function authHeaders(){
+  const t = localStorage.getItem('messmind_token');
+  return t ? { 'Authorization': 'Bearer ' + t } : {};
+}
+async function apiFetch(path){
+  let r = await fetch(path, { headers: authHeaders() });
+  if (r.status === 401 && localStorage.getItem('messmind_token')) {
+    localStorage.removeItem('messmind_token');
+    updateAuthStatus();
+    r = await fetch(path);
+  }
+  return r;
+}
+async function updateAuthStatus(){
+  const el = document.getElementById('auth-status');
+  try {
+    const r = await fetch('/api/auth/me', { headers: authHeaders() });
+    const me = await r.json();
+    el.textContent = me.demo ? 'Demo mode — decisions use the shared demo week.'
+      : 'Signed in as ' + me.email + ' — decisions use your own week.';
+  } catch (e) { el.textContent = 'Demo mode — decisions use the shared demo week.'; }
+}
+async function authAction(kind){
+  const msg = document.getElementById('auth-msg');
+  const email = document.getElementById('auth-email').value.trim();
+  const password = document.getElementById('auth-pass').value;
+  msg.textContent = '';
+  try {
+    const r = await fetch('/api/auth/' + kind, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || ('failed: ' + r.status));
+    localStorage.setItem('messmind_token', data.token);
+    msg.textContent = kind === 'register' ? 'Account created.' : 'Logged in.';
+    updateAuthStatus();
+    load(document.querySelector('.scenarios button.active')?.dataset.scenario || 'thursday');
+  } catch (e) { msg.textContent = e.message; }
+}
+
 async function load(scenario){
   document.querySelectorAll('.scenarios button').forEach(b =>
     b.classList.toggle('active', b.dataset.scenario === scenario));
   out.innerHTML = '<p class="muted">Deciding…</p>';
   try {
     const qs = scenario ? '?scenario=' + encodeURIComponent(scenario) : '';
-    const r = await fetch('/api/today' + qs);
+    const r = await apiFetch('/api/today' + qs);
     if (!r.ok) throw new Error('API returned ' + r.status);
     const d = await r.json();
     render(d, scenario);
@@ -158,6 +217,19 @@ function render(d, scenario){
 
 document.querySelectorAll('.scenarios button').forEach(btn =>
   btn.addEventListener('click', () => load(btn.dataset.scenario)));
+document.getElementById('auth-register').addEventListener('click', () => authAction('register'));
+document.getElementById('auth-login').addEventListener('click', () => authAction('login'));
+document.getElementById('auth-demo').addEventListener('click', async () => {
+  const t = localStorage.getItem('messmind_token');
+  if (t) {
+    await fetch('/api/auth/logout', { method: 'POST', headers: { 'Authorization': 'Bearer ' + t } });
+    localStorage.removeItem('messmind_token');
+  }
+  document.getElementById('auth-msg').textContent = '';
+  updateAuthStatus();
+  load(document.querySelector('.scenarios button.active')?.dataset.scenario || 'thursday');
+});
+updateAuthStatus();
 load('thursday');
 </script>
 </body>

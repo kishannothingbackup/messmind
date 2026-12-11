@@ -14,7 +14,7 @@ import secrets
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -85,6 +85,17 @@ class DecideIn(BaseModel):
     at: str | None = None  # ISO datetime override (demo / testing)
 
 
+class RegisterIn(BaseModel):
+    email: str
+    password: str
+    name: str = "Kishan"
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
 # ---------------------------------------------------------------- helpers
 def get_db():
     db = store.session()
@@ -92,6 +103,22 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def get_current_user(db: Session = Depends(get_db),
+                     authorization: str | None = Header(default=None)) -> str:
+    """No token -> the shared demo user (demo page, first look).
+    A valid Bearer token -> that account. An invalid token -> 401, so a
+    stale login never silently shows someone else's week."""
+    if not authorization:
+        return USER_ID
+    scheme, _, raw = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not raw:
+        raise HTTPException(401, "invalid authorization header")
+    user = store.user_for_token(db, raw)
+    if not user:
+        raise HTTPException(401, "invalid or expired token")
+    return user.id
 
 
 def _now(at: str | None) -> datetime:
@@ -107,9 +134,10 @@ def _find_dish(shop_id: str, dish_id: str, meal: str):
     return None, None
 
 
-def _decide(db: Session, at: str | None, scenario: str | None):
+def _decide(db: Session, at: str | None, scenario: str | None,
+             user_id: str):
     now = _now(at)
-    user = store.get_or_create_user(db, USER_ID)
+    user = store.get_or_create_user(db, user_id)
     scen = None
     if scenario:
         scen = seed_data.SCENARIOS.get(scenario)
@@ -118,7 +146,7 @@ def _decide(db: Session, at: str | None, scenario: str | None):
         now = datetime.fromisoformat(scen["now"])
     snap = store.build_snapshot(db, user, now, scen)
     decision = decide(snap)
-    db.add(store.DecisionLog(user_id=USER_ID, ts=now.isoformat(),
+    db.add(store.DecisionLog(user_id=user_id, ts=now.isoformat(),
                              scenario=scenario,
                              decision_json=json.dumps(decision)))
     db.commit()
@@ -162,13 +190,15 @@ def health():
 
 @app.get("/api/today")
 def today(scenario: str | None = None, at: str | None = None,
-          db: Session = Depends(get_db)):
-    return _decide(db, at, scenario)
+          db: Session = Depends(get_db),
+          user_id: str = Depends(get_current_user)):
+    return _decide(db, at, scenario, user_id)
 
 
 @app.post("/api/decide")
-def decide_endpoint(body: DecideIn, db: Session = Depends(get_db)):
-    return _decide(db, body.at, body.scenario)
+def decide_endpoint(body: DecideIn, db: Session = Depends(get_db),
+                    user_id: str = Depends(get_current_user)):
+    return _decide(db, body.at, body.scenario, user_id)
 
 
 @app.get("/api/scenarios")
@@ -178,12 +208,13 @@ def scenarios():
 
 
 @app.post("/api/seed/{scenario}")
-def seed_scenario(scenario: str, db: Session = Depends(get_db)):
+def seed_scenario(scenario: str, db: Session = Depends(get_db),
+                  user_id: str = Depends(get_current_user)):
     """Load a demo state into the live store (reset + apply scenario)."""
     scen = seed_data.SCENARIOS.get(scenario)
     if not scen:
         raise HTTPException(400, f"unknown scenario: {scenario}")
-    user = store.get_or_create_user(db, USER_ID)
+    user = store.get_or_create_user(db, user_id)
     store.reset_user(db, user)
     user.weekly_allowance = scen["weekly_allowance"]
     user.week_start = scen["week_start"]
@@ -197,12 +228,12 @@ def seed_scenario(scenario: str, db: Session = Depends(get_db)):
                           dish["name"] if dish else c["dish_id"],
                           c["amount"], bool(dish and dish.get("heavy")), meal)
     for h in scen.get("history", []):
-        db.add(store.MealEvent(user_id=USER_ID, ts=f"{h['date']}T12:40:00",
+        db.add(store.MealEvent(user_id=user_id, ts=f"{h['date']}T12:40:00",
                                meal=h["meal"], shop_id=h["shop_id"], dish_id="",
                                dish_name="", cost=h["cost"], heavy=h["heavy"],
                                status="confirmed"))
     for m in scen.get("squad", []):
-        db.add(store.SquadMember(user_id=USER_ID, name=m["name"], cap=m["cap"],
+        db.add(store.SquadMember(user_id=user_id, name=m["name"], cap=m["cap"],
                                  source=m["source"], set_days_ago=m["set_days_ago"],
                                  veg=m["veg"], no_deep_fried=m["no_deep_fried"]))
     db.commit()
@@ -210,16 +241,18 @@ def seed_scenario(scenario: str, db: Session = Depends(get_db)):
 
 
 @app.post("/api/reset")
-def reset(db: Session = Depends(get_db)):
-    user = store.get_or_create_user(db, USER_ID)
+def reset(db: Session = Depends(get_db),
+          user_id: str = Depends(get_current_user)):
+    user = store.get_or_create_user(db, user_id)
     store.reset_user(db, user)
     return {"reset": True}
 
 
 @app.post("/api/commit")
-def commit(body: CommitIn, db: Session = Depends(get_db)):
+def commit(body: CommitIn, db: Session = Depends(get_db),
+           user_id: str = Depends(get_current_user)):
     """Tap-to-commit: provisionally deduct the dish price. Rule: money loop."""
-    user = store.get_or_create_user(db, USER_ID)
+    user = store.get_or_create_user(db, user_id)
     now = store.now_ist()
     meal, _ = resolve_meal(now)
     shop, dish = _find_dish(body.shop_id, body.dish_id, meal)
@@ -234,9 +267,10 @@ def commit(body: CommitIn, db: Session = Depends(get_db)):
 
 
 @app.post("/api/check-in")
-def check_in(body: CheckInIn, db: Session = Depends(get_db)):
+def check_in(body: CheckInIn, db: Session = Depends(get_db),
+             user_id: str = Depends(get_current_user)):
     """Lazy confirmation banner. outcome: confirmed | ate_mess | adjusted."""
-    user = store.get_or_create_user(db, USER_ID)
+    user = store.get_or_create_user(db, user_id)
     ev = store.check_in(db, user, body.commit_id, body.outcome, body.amount)
     if not ev:
         raise HTTPException(404, "no such pending commit")
@@ -244,9 +278,10 @@ def check_in(body: CheckInIn, db: Session = Depends(get_db)):
 
 
 @app.post("/api/skip")
-def skip(body: SkipIn, db: Session = Depends(get_db)):
+def skip(body: SkipIn, db: Session = Depends(get_db),
+         user_id: str = Depends(get_current_user)):
     """Rule 9: 1st = note, 2nd = 7-day mute + why, 3rd = hide."""
-    user = store.get_or_create_user(db, USER_ID)
+    user = store.get_or_create_user(db, user_id)
     rec = store.record_skip(db, user, body.shop_id, body.reason)
     out = {"shop_id": body.shop_id, "skip_count": rec.count,
            "muted_until": rec.muted_until, "hidden": bool(rec.hidden)}
@@ -261,24 +296,26 @@ def skip(body: SkipIn, db: Session = Depends(get_db)):
 
 
 @app.get("/api/week")
-def week(db: Session = Depends(get_db)):
-    user = store.get_or_create_user(db, USER_ID)
+def week(db: Session = Depends(get_db),
+         user_id: str = Depends(get_current_user)):
+    user = store.get_or_create_user(db, user_id)
     now = store.now_ist()
     wn = store.week_numbers(db, user, now)
     history = store.recent_history(db, user, now)
     pending = [{"id": e.id, "shop_id": e.shop_id, "dish": e.dish_name,
                 "amount": e.cost, "meal": e.meal, "ts": e.ts}
                for e in db.query(store.MealEvent)
-               .filter_by(user_id=USER_ID, status="committed").all()]
+               .filter_by(user_id=user_id, status="committed").all()]
     return {"allowance": user.weekly_allowance, **wn, "history": history,
             "pending_commits": pending,
             "habits": seed_data.WEEKDAY_HABITS}
 
 
 @app.post("/api/onboarding")
-def onboarding(body: OnboardingIn, db: Session = Depends(get_db)):
+def onboarding(body: OnboardingIn, db: Session = Depends(get_db),
+               user_id: str = Depends(get_current_user)):
     """3-question cold start: budget, veg?, heavy-food frequency."""
-    user = store.get_or_create_user(db, USER_ID)
+    user = store.get_or_create_user(db, user_id)
     user.weekly_allowance = body.weekly_allowance
     user.veg = body.veg
     user.no_deep_fried = body.no_deep_fried
@@ -289,18 +326,20 @@ def onboarding(body: OnboardingIn, db: Session = Depends(get_db)):
 
 
 @app.get("/api/squad")
-def get_squad(db: Session = Depends(get_db)):
-    store.get_or_create_user(db, USER_ID)
+def get_squad(db: Session = Depends(get_db),
+              user_id: str = Depends(get_current_user)):
+    store.get_or_create_user(db, user_id)
     return [{"name": m.name, "cap": m.cap, "source": m.source,
              "set_days_ago": m.set_days_ago, "veg": bool(m.veg),
              "no_deep_fried": bool(m.no_deep_fried)}
-            for m in db.query(store.SquadMember).filter_by(user_id=USER_ID).all()]
+            for m in db.query(store.SquadMember).filter_by(user_id=user_id).all()]
 
 
 @app.post("/api/squad")
-def add_squad_member(body: SquadIn, db: Session = Depends(get_db)):
-    store.get_or_create_user(db, USER_ID)
-    db.add(store.SquadMember(user_id=USER_ID, name=body.name, cap=body.cap,
+def add_squad_member(body: SquadIn, db: Session = Depends(get_db),
+                     user_id: str = Depends(get_current_user)):
+    store.get_or_create_user(db, user_id)
+    db.add(store.SquadMember(user_id=user_id, name=body.name, cap=body.cap,
                              source=body.source, veg=body.veg,
                              no_deep_fried=body.no_deep_fried))
     db.commit()
@@ -308,16 +347,17 @@ def add_squad_member(body: SquadIn, db: Session = Depends(get_db)):
 
 
 @app.post("/api/squad/blind")
-def blind_session(body: BlindIn, db: Session = Depends(get_db)):
+def blind_session(body: BlindIn, db: Session = Depends(get_db),
+                  user_id: str = Depends(get_current_user)):
     """Blind session: anonymous min cap, nobody's numbers exposed."""
-    store.get_or_create_user(db, USER_ID)
+    store.get_or_create_user(db, user_id)
     if not body.active:
-        for b in db.query(store.BlindSession).filter_by(user_id=USER_ID, active=True).all():
+        for b in db.query(store.BlindSession).filter_by(user_id=user_id, active=True).all():
             b.active = False
         db.commit()
         return {"active": False}
     code = secrets.token_hex(3)
-    db.add(store.BlindSession(id=code, user_id=USER_ID,
+    db.add(store.BlindSession(id=code, user_id=user_id,
                               anon_min_cap=body.anon_min_cap,
                               anon_veg=body.anon_veg,
                               anon_no_deep_fried=body.anon_no_deep_fried,
@@ -335,6 +375,62 @@ def ping(body: PingIn, db: Session = Depends(get_db)):
                       created_at=store.now_ist().isoformat()))
     db.commit()
     return {"ok": True, "shop_id": body.shop_id, "status": body.status}
+
+
+@app.post("/api/auth/register")
+def register(body: RegisterIn, db: Session = Depends(get_db)):
+    """Create an account. The demo user keeps working without one."""
+    email = body.email.strip().lower()
+    if "@" not in email or len(body.password) < 6:
+        raise HTTPException(400, "a valid email and a 6+ character password")
+    if db.query(store.User).filter_by(email=email).first():
+        raise HTTPException(400, "an account with this email already exists")
+    user = store.User(id=secrets.token_hex(8), email=email,
+                      password_hash=store.hash_password(body.password),
+                      name=body.name)
+    db.add(user)
+    db.commit()
+    for m in seed_data.DEFAULT_SQUAD:
+        db.add(store.SquadMember(user_id=user.id, name=m["name"], cap=m["cap"],
+                                 source=m["source"], set_days_ago=m["set_days_ago"],
+                                 veg=m["veg"], no_deep_fried=m["no_deep_fried"]))
+    db.commit()
+    token = store.create_token(db, user.id)
+    return {"token": token,
+            "user": {"id": user.id, "email": user.email, "name": user.name}}
+
+
+@app.post("/api/auth/login")
+def login(body: LoginIn, db: Session = Depends(get_db)):
+    user = db.query(store.User).filter_by(email=body.email.strip().lower()).first()
+    if not user or not store.verify_password(body.password, user.password_hash):
+        raise HTTPException(401, "wrong email or password")
+    token = store.create_token(db, user.id)
+    return {"token": token,
+            "user": {"id": user.id, "email": user.email, "name": user.name}}
+
+
+@app.post("/api/auth/logout")
+def logout(db: Session = Depends(get_db),
+           authorization: str | None = Header(default=None)):
+    if authorization:
+        _, _, raw = authorization.partition(" ")
+        if raw:
+            store.revoke_token(db, raw)
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def me(db: Session = Depends(get_db),
+       authorization: str | None = Header(default=None)):
+    if not authorization:
+        return {"id": USER_ID, "email": None, "demo": True}
+    _, _, raw = authorization.partition(" ")
+    user = store.user_for_token(db, raw) if raw else None
+    if not user:
+        raise HTTPException(401, "invalid or expired token")
+    return {"id": user.id, "email": user.email, "name": user.name,
+            "demo": False}
 
 
 @app.get("/api/benchmark")
