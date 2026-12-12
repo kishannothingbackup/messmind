@@ -425,7 +425,7 @@ def live_cap_for(db, friend: User, now: datetime) -> int:
     except Exception:  # noqa: BLE001 - seed habits are a fine fallback
         habits = seed_data.WEEKDAY_HABITS
     return meal_cap_numbers(money_left, wn["days_left"], now, meal,
-                            habits)["meal_cap"]
+                            habits, weekly_pool=True)["meal_cap"]
 
 
 def squad_member_dict(db, member: SquadMember, now: datetime) -> dict:
@@ -500,6 +500,10 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
             # Scenarios are fixed demo states; learned patterns would
             # make benchmark numbers depend on whoever ran it last.
             "learned": [],
+            # Scenarios keep the legacy daily-cap maths so their
+            # published numbers (Monday cap Rs.7 etc.) never move;
+            # weekly-pool budget is for live users only.
+            "weekly_pool": False,
         }
 
     wn = week_numbers(db, user, now)
@@ -551,6 +555,9 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
         "habits": _habits_with_learned(learned),
         "skips": skips,
         "learned": learned,
+        # Live users get the weekly-pool budget: unspent money rolls
+        # forward visibly, reserves scale, cap can borrow headroom.
+        "weekly_pool": True,
     }
 
 

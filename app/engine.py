@@ -17,6 +17,18 @@ Money maths, the part that must never be wrong:
   meal_cap    = max(0, safe_today - later_meal_reserve)
   landed_cost = dish price + auto fare (only when walking takes >12 min)
 
+Weekly pool (live snapshots only, snapshot["weekly_pool"]; scenario and
+benchmark snapshots omit it and keep the legacy maths above exactly, so
+their published numbers never move): the allowance is one pool for the
+week, not seven rigid daily caps. Unspent money already rolls forward
+through money_left // days_left; pool mode additionally (a) scales the
+later-meal reserve to at most 60% of safe_today so a big dinner habit
+can never zero today's lunch cap while money remains, and (b) lets the
+meal cap borrow headroom from the pool when the rest of the week's
+planned outs are already covered (see meal_cap_numbers). Rollover is
+reported in budget.rollover_saved so saving early in the week is
+visible later in the week.
+
 Learn & Adapt (snapshot["learned"], mined in app/learning.py) adjusts
 scores only, after every hard rule has already filtered the options:
 budget cap, cooldown block, veg/no-fried vetoes and group cap are
@@ -144,24 +156,78 @@ def _dish_blocked_by_vetoes(dish: dict, user: dict, squad: list, blind: dict | N
     return None
 
 
+RESERVE_MAX_SHARE = 0.6    # pool mode: reserve <= 60% of safe_today
+POOL_CAP_MAX_SHARE = 1.5   # pool mode: cap <= 150% of safe_today
+
+
 def meal_cap_numbers(money_left: int, days_left: int, now: datetime,
-                     meal: str, habits: dict) -> dict:
+                     meal: str, habits: dict,
+                     weekly_pool: bool = False) -> dict:
     """Rules 3+4 maths, shared by decide() and by the store when it
     computes a linked friend's live cap — one formula, two callers.
-    Returns safe_today, reserve, reserve_lines and the floored cap."""
+    Returns safe_today, reserve (effective), habit_reserve (raw),
+    reserve_lines, planned_future, pool_cap and the floored cap.
+
+    Legacy mode (weekly_pool=False, scenarios/benchmark): reserve is
+    the raw later-meal habit total and meal_cap is exactly
+    max(0, safe_today - reserve).
+
+    Weekly-pool mode (live users): the week is one pool, so
+      effective_reserve = min(habit_reserve, int(safe_today * 0.6))
+        when safe_today > 0 — dinner keeps protected money, but a
+        Rs.155 shawarma habit no longer zeroes lunch at Rs.1000/week
+        (safe_today Rs.142 -> Rs.85 held, Rs.57 lunch base). At
+        safe_today == 0 the raw reserve stands, so shortfall still
+        reports honestly and the cap floors at 0.
+      planned_future = habit outs still planned after today;
+      pool_cap = money_left - planned_future (what today could spend
+        while still covering every planned out later this week);
+      meal_cap = max(safe_today - effective_reserve,
+                     min(pool_cap, int(safe_today * 1.5)))
+        clamped to [0, money_left], only when days_left >= 2 and
+        money_left > 0. Conserving earlier in the week raises
+        money_left, which raises both safe_today and pool_cap, so
+        later days visibly get more — that is the rollover.
+    """
     days_left = max(1, int(days_left))
-    safe_today = max(0, int(money_left) // days_left)
-    habit = (habits or {}).get(_weekday_name(now)) or {}
-    reserve = 0
+    money_left = int(money_left)
+    safe_today = max(0, money_left // days_left)
+    habits = habits or {}
+    habit = habits.get(_weekday_name(now)) or {}
+    habit_reserve = 0
     reserve_lines = []
     for lm in [m for m in _meals_left_today(now, meal) if m != meal]:
         if habit.get(f"{lm}_out"):
             typical = int(habit.get(f"{lm}_typical", 0))
-            reserve += typical
+            habit_reserve += typical
             reserve_lines.append(f"{lm} (~Rs.{typical})")
+    # Habit outs planned on the remaining days after today (rule 5's
+    # rest-of-week total; decide() reuses this instead of recomputing).
+    planned_future = 0
+    for offset in range(1, days_left):
+        day_habit = habits.get(_weekday_name(now + timedelta(days=offset))) or {}
+        for m in MEAL_ORDER:
+            if day_habit.get(f"{m}_out"):
+                planned_future += int(day_habit.get(f"{m}_typical", 0))
+
+    reserve = habit_reserve
+    pool_cap = None
+    meal_cap = max(0, safe_today - reserve)
+    if weekly_pool:
+        if safe_today > 0:
+            reserve = min(habit_reserve, int(safe_today * RESERVE_MAX_SHARE))
+        meal_cap = max(0, safe_today - reserve)
+        if days_left >= 2 and money_left > 0:
+            pool_cap = money_left - planned_future
+            meal_cap = max(meal_cap,
+                           min(pool_cap, int(safe_today * POOL_CAP_MAX_SHARE)))
+            meal_cap = max(0, min(meal_cap, money_left))
     return {"safe_today": safe_today, "reserve": reserve,
+            "habit_reserve": habit_reserve,
             "reserve_lines": reserve_lines,
-            "meal_cap": max(0, safe_today - reserve)}
+            "planned_future": planned_future, "pool_cap": pool_cap,
+            "weekly_pool": bool(weekly_pool),
+            "meal_cap": meal_cap}
 
 
 LEARNED_CAP = 15.0          # total learned adjustment per option, +/- 
@@ -265,9 +331,12 @@ def decide(snapshot: dict) -> dict:
     unconfirmed = int(week.get("unconfirmed", 0))
     days_left = max(1, int(week.get("days_left", 1)))
     money_left = allowance - confirmed - unconfirmed
-    cap_numbers = meal_cap_numbers(money_left, days_left, now, meal, habits)
+    weekly_pool = bool(snapshot.get("weekly_pool"))
+    cap_numbers = meal_cap_numbers(money_left, days_left, now, meal, habits,
+                                   weekly_pool=weekly_pool)
     safe_today = cap_numbers["safe_today"]
     reserve = cap_numbers["reserve"]
+    habit_reserve = cap_numbers["habit_reserve"]
     reserve_lines = cap_numbers["reserve_lines"]
     meal_cap = cap_numbers["meal_cap"]
     shortfall = reserve > safe_today
@@ -276,24 +345,43 @@ def decide(snapshot: dict) -> dict:
             f"Shortfall: {', '.join(reserve_lines)} planned for later today, "
             f"but safe today is only Rs.{safe_today} — {meal} cap is Rs.0.")
     elif reserve:
+        scaled = (f" (habit Rs.{habit_reserve} scaled to fit the week)"
+                  if reserve < habit_reserve else "")
         trace.append(f"Holding back Rs.{reserve} for {', '.join(reserve_lines)} "
-                     f"before pricing {meal} (safe today Rs.{safe_today}).")
+                     f"before pricing {meal} (safe today Rs.{safe_today}){scaled}.")
     else:
         trace.append(f"No later out-meal to reserve for — {meal} cap is safe today, Rs.{safe_today}.")
+    if weekly_pool and meal_cap > max(0, safe_today - reserve):
+        trace.append(
+            f"Weekly pool: the rest of the week's planned outs "
+            f"(Rs.{cap_numbers['planned_future']}) are covered, so the "
+            f"{meal} cap can borrow headroom up to Rs.{meal_cap} "
+            f"(safe today Rs.{safe_today}).")
     if unconfirmed > 0:
         moments["budget_confidence"] = True
         trace.append(f"Budget confidence: Rs.{money_left} left, Rs.{unconfirmed} unconfirmed.")
 
+    # --- Rollover: saving early in the week grows later days --------------
+    # elapsed_days is derived from days_left (the week model in store:
+    # days_left = 7 - calendar days since week_start, floored at 1), so
+    # elapsed = 7 - days_left, clamped to 0..6. On the last day (and any
+    # day past the week, where days_left stays floored at 1) elapsed
+    # freezes at 6 rather than growing without bound.
+    elapsed_days = max(0, min(6, 7 - days_left))
+    total_spent = confirmed + unconfirmed
+    rollover_saved = max(0, round(allowance * elapsed_days / 7) - total_spent)
+    flat_daily = allowance // 7 if allowance > 0 else 0
+    rollover_note = None
+    if rollover_saved >= 50 and safe_today > flat_daily:
+        rollover_note = (f"You saved Rs.{rollover_saved} earlier this week, "
+                         f"so today's budget is bigger.")
+        trace.append(
+            f"Rollover: Rs.{rollover_saved} unspent from the first "
+            f"{elapsed_days} day(s) lifts safe today to Rs.{safe_today} "
+            f"(flat daily share Rs.{flat_daily}).")
+
     # --- Rule 5: rest-of-week check --------------------------------------
-    planned_rest = 0
-    for offset in range(1, days_left):
-        day = (now + timedelta(days=offset)).weekday()
-        day_name = ["monday", "tuesday", "wednesday", "thursday",
-                    "friday", "saturday", "sunday"][day]
-        h = habits.get(day_name) or {}
-        for m in MEAL_ORDER:
-            if h.get(f"{m}_out"):
-                planned_rest += int(h.get(f"{m}_typical", 0))
+    planned_rest = cap_numbers["planned_future"]
     rest_warning = planned_rest > money_left
     if rest_warning:
         trace.append(f"Rest-of-week warning: planned outs of Rs.{planned_rest} "
@@ -530,6 +618,8 @@ def decide(snapshot: dict) -> dict:
             if points >= LEARNED_NOTE_MIN and note and note not in learned_notes:
                 learned_notes.append(note)
         recommendation["reasons"].extend(learned_notes)
+        if rollover_note:
+            recommendation["reasons"].append(rollover_note)
     for option in ([recommendation] if recommendation else []) + alternatives:
         option.pop("_learned_parts", None)
 
@@ -541,7 +631,10 @@ def decide(snapshot: dict) -> dict:
             "allowance": allowance, "confirmed_spent": confirmed,
             "unconfirmed": unconfirmed, "money_left": money_left,
             "days_left": days_left, "safe_today": safe_today,
-            "reserve_today": reserve, "meal_cap": meal_cap,
+            "reserve_today": reserve, "habit_reserve_today": habit_reserve,
+            "meal_cap": meal_cap,
+            "weekly_pool": weekly_pool, "pool_cap": cap_numbers["pool_cap"],
+            "rollover_saved": rollover_saved,
             "shortfall": shortfall, "rest_of_week_planned": planned_rest,
             "rest_of_week_warning": rest_warning,
         },

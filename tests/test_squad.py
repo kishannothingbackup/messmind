@@ -54,7 +54,8 @@ def _expected_live_cap(allowance):
     now = store.now_ist()
     meal, _ = engine.resolve_meal(now)
     return engine.meal_cap_numbers(allowance, 7, now, meal,
-                                   seed_data.WEEKDAY_HABITS)["meal_cap"]
+                                   seed_data.WEEKDAY_HABITS,
+                                   weekly_pool=True)["meal_cap"]
 
 
 def test_new_user_squad_is_empty():
