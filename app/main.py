@@ -655,7 +655,8 @@ def seed_scenario(scenario: str, db: Session = Depends(get_db),
     if not scen:
         raise HTTPException(400, f"unknown scenario: {scenario}")
     user = store.get_or_create_user(db, user_id)
-    store.reset_user(db, user)
+    # Scenario state replaces the judge demo until /api/reset.
+    store.reset_user(db, user, restore_judge=False)
     user.weekly_allowance = scen["weekly_allowance"]
     user.week_start = scen["week_start"]
     user.next_class_at = scen.get("next_class_at")
@@ -789,7 +790,10 @@ def onboarding(body: OnboardingIn, db: Session = Depends(get_db),
 def _profile_payload(user) -> dict:
     return {
         "name": user.name,
-        "username": user.username,
+        # Display identity for the judge demo. Not stored in the
+        # username column: "judge" must stay registrable by a real
+        # user and must never become a password-login account.
+        "username": "judge" if user.id == USER_ID else user.username,
         "weekly_allowance": user.weekly_allowance,
         "veg": bool(user.veg),
         "no_deep_fried": bool(user.no_deep_fried),
@@ -1061,7 +1065,10 @@ def logout(db: Session = Depends(get_db),
 def me(db: Session = Depends(get_db),
        authorization: str | None = Header(default=None)):
     if not authorization:
-        return {"id": USER_ID, "username": None, "demo": True}
+        # First demo access seeds the judge history.
+        user = store.get_or_create_user(db, USER_ID)
+        return {"id": USER_ID, "username": "judge",
+                "name": user.name, "demo": True}
     _, _, raw = authorization.partition(" ")
     user = store.user_for_token(db, raw) if raw else None
     if not user:

@@ -348,11 +348,15 @@ def revoke_token(db, raw: str) -> None:
 def get_or_create_user(db, user_id: str = "demo") -> User:
     user = db.query(User).filter_by(id=user_id).first()
     if not user:
-        # No seeded squad: friends are real people the user adds by
-        # registered username (scenario squads live in seed_data only).
+        # Real accounts start empty: friends are real people the user
+        # adds by registered username. The shared demo account is the
+        # one exception — it is a judge account with seeded history
+        # (ensure_judge_demo below), never a blank first look.
         user = User(id=user_id)
         db.add(user)
         db.commit()
+    if user_id == "demo":
+        ensure_judge_demo(db, user)
     return user
 
 
@@ -767,12 +771,303 @@ def record_skip(db, user: User, shop_id: str, reason: str | None = None,
     return rec
 
 
-def reset_user(db, user: User):
-    for model in (MealEvent, SkipRecord, SquadMember, BlindSession, DecisionLog,
-                  RankingCache):
-        db.query(model).filter_by(user_id=user.id).delete()
+# ---------------------------------------------------------------- judge demo
+# The shared demo account is a judging account: five past weeks of
+# patterned history plus a lived-in current week, seeded relative to
+# today so it never goes stale. Judges tap demo and immediately see
+# learned patterns, a memory report, history-shaped picks and a
+# realistic budget — not a blank fresh user. Real registered users
+# are never seeded or touched by any of this.
+#
+# Judgement calls:
+# - Conversion is marker-based, not "no events": the production demo
+#   user already had test events, so the first access after this
+#   change wipes demo-owned rows once and seeds the judge history.
+#   A judge_seed marker event makes every later access a no-op, so
+#   judge interactions (commits, skips, chat) persist until reset.
+# - The memory report is composed deterministically from the mined
+#   pattern notes at seed time (labelled as seeded history). No LLM
+#   call on the demo path: seeding stays fast, offline and
+#   reproducible. The normal lazy LLM refresh replaces it after
+#   enough new real events, exactly as for any user.
+# - Squad members are dated demo presets with caps high enough not
+#   to bind ordinary picks; they exist so the group-cap UI is
+#   visible, and are named as demo friends so nobody mistakes them
+#   for registered users.
+# - No SkipRecord rows are seeded: Tuesday mess avoidance lives in
+#   learning events, so no shop starts muted or hidden for judges.
+JUDGE_SEED_KIND = "judge_seed"
+JUDGE_SEED_VERSION = "v1"
+_MEAL_TIMES = {"breakfast": (8, 15), "lunch": (13, 0), "dinner": (20, 0)}
+
+
+def _clear_user_rows(db, user_id: str, include_learning: bool = False):
+    models = [MealEvent, SkipRecord, SquadMember, BlindSession,
+              DecisionLog, RankingCache]
+    if include_learning:
+        models += [LearningEvent, UserMemory]
+    for model in models:
+        db.query(model).filter_by(user_id=user_id).delete()
+
+
+def _catalog_dish(shop_id: str, dish_id: str):
+    shop = shop_by_id(shop_id)
+    for dishes in (shop or {}).get("menu", {}).values():
+        for dish in dishes:
+            if dish["dish_id"] == dish_id:
+                return shop, dish
+    raise KeyError(f"judge seed dish missing from catalog: {dish_id}")
+
+
+def _judge_seed_events(monday: date, now: datetime):
+    """(dt, kind, intent, shop_id, dish_id, dish_name, cost, travel,
+    heavy, veg, meal_status) rows, oldest first.
+
+    Five full past weeks run the weekly template; the current week
+    runs the same template up to the current moment, so spend,
+    rollover and recent history always look lived-in on any weekday.
+    Prices/tags are read from the live catalog and mess timetable at
+    seed time — if the catalog changes, the history follows it.
+    """
+    rows = []
+
+    def at(day: date, meal: str, minute_shift: int = 0) -> datetime:
+        hour, minute = _MEAL_TIMES[meal]
+        return (datetime(day.year, day.month, day.day, hour, minute)
+                + timedelta(minutes=minute_shift))
+
+    def mess_commit(day, meal, status="confirmed"):
+        dish = seed_data.MESS_TIMETABLE[day.weekday()][meal][0]
+        rows.append((at(day, meal), "commit", None, "mess", "",
+                     dish["name"], 0, 2, bool(dish.get("heavy")),
+                     bool(dish.get("veg")), status))
+
+    def outside_commit(day, meal, shop_id, dish_id, status="confirmed"):
+        shop, dish = _catalog_dish(shop_id, dish_id)
+        rows.append((at(day, meal), "commit", None, shop_id, dish_id,
+                     dish["name"], int(dish["price"]), shop["walk_mins"],
+                     bool(dish.get("heavy")), bool(dish.get("veg")),
+                     status))
+
+    def learn(day, meal, kind, intent, shop_id=None, dish_name=None,
+              cost=None, travel=None, heavy=False, veg=False,
+              minute_shift=0):
+        rows.append((at(day, meal, minute_shift), kind, intent, shop_id,
+                     None, dish_name, cost, travel, heavy, veg, None))
+
+    def week_template(week_monday: date, index: int, upto: datetime | None):
+        """One week of the judge's habits. `index` 0=oldest past week,
+        5=current week (upto=now filters it to meals already past)."""
+        start = len(rows)
+        mon = week_monday
+        tue, wed, thu, fri, sat, sun = (mon + timedelta(days=n)
+                                        for n in range(1, 7))
+        # Monday breakfast at mess — a baseline, kept sparse so it
+        # does not drown the interesting patterns in the report.
+        mess_commit(mon, "breakfast")
+        # Monday dinner: mess chicken biriyani, liked and checked in.
+        mess_commit(mon, "dinner")
+        if index < 5:  # current week's check-ins are the judge's to do
+            learn(mon, "dinner", "checkin", "confirmed", "mess",
+                  seed_data.MESS_TIMETABLE[0]["dinner"][0]["name"], 0, 2,
+                  heavy=True, minute_shift=45)
+        # Tuesday dinner: mess appam/idiyappam skipped, canteen instead.
+        learn(tue, "dinner", "skip", None, "mess",
+              seed_data.MESS_TIMETABLE[1]["dinner"][0]["name"], 0, 2,
+              veg=True, minute_shift=-15)
+        outside_commit(tue, "dinner", "cusat_restaurant",
+                       "cus_chapathi_egg_curry_d")
+        # Wednesday lunch: asks for quicker, commits to the canteen.
+        shop, dish = _catalog_dish("cusat_restaurant",
+                                   "cus_chapathi_egg_curry")
+        learn(wed, "lunch", "chat", "faster", "cusat_restaurant",
+              dish["name"], int(dish["price"]), shop["walk_mins"],
+              veg=bool(dish.get("veg")), minute_shift=-5)
+        outside_commit(wed, "lunch", "cusat_restaurant",
+                       "cus_chapathi_egg_curry")
+        # Thursday dinner: out for biriyani most weeks, mess majboos
+        # the others; an occasional "why this one?" at lunch.
+        if index in (1, 3, 4, 5):
+            outside_commit(thu, "dinner", "cusat_restaurant",
+                           "cus_chicken_biriyani_d")
+        else:
+            mess_commit(thu, "dinner")
+        if index in (0, 2):
+            learn(thu, "lunch", "chat", "explain", "cusat_restaurant",
+                  "Meals", 45, 3, veg=True, minute_shift=-10)
+        # Friday dinner: Al Taza chicken shawarma, the weekly treat.
+        outside_commit(fri, "dinner", "al_taza", "taza_chicken_shawarma_d")
+        if index < 5:
+            learn(fri, "dinner", "checkin", "confirmed", "al_taza",
+                  "Chicken Shawarma", 155, 12, minute_shift=50)
+        # Saturday lunch: mess sadhya most weeks, CAFE CUSAT otherwise.
+        if index in (0, 2, 4, 5):
+            mess_commit(sat, "lunch")
+        else:
+            outside_commit(sat, "lunch", "cafe_cusat", "cafe_meals")
+        # Sunday lunch: mess ghee rice usually, CAFE biriyani sometimes;
+        # an occasional budget question at dinner.
+        if index in (1, 3):
+            outside_commit(sun, "lunch", "cafe_cusat",
+                           "cafe_chicken_biriyani")
+        else:
+            mess_commit(sun, "lunch")
+        if index in (1, 3):
+            learn(sun, "dinner", "chat", "budget", "mess",
+                  seed_data.MESS_TIMETABLE[6]["dinner"][0]["name"], 0, 2,
+                  veg=True, minute_shift=-20)
+        if upto is not None:
+            rows[start:] = [r for r in rows[start:] if r[0] <= upto]
+
+    for weeks_ago in (5, 4, 3, 2, 1):
+        week_template(monday - timedelta(days=7 * weeks_ago),
+                      5 - weeks_ago, None)
+    week_template(monday, 5, upto=now)
+    # Guarantee visible current-week spend even on a Monday morning:
+    # one canteen lunch commit today (the week has begun, money has
+    # moved). On every other weekday the template already spent.
+    current_spend = sum(r[6] or 0 for r in rows
+                        if r[10] in ("confirmed", "committed")
+                        and r[0].date() >= monday)
+    if current_spend == 0:
+        outside_commit(monday, "lunch", "cafe_cusat", "cafe_meals")
+    # The most recent current-week outside commit stays unconfirmed,
+    # so the lazy check-in / pending state is visible in Analysis.
+    for i in range(len(rows) - 1, -1, -1):
+        r = rows[i]
+        if (r[10] == "confirmed" and r[3] != "mess"
+                and r[0].date() >= monday):
+            rows[i] = r[:10] + ("committed",)
+            break
+    rows.sort(key=lambda r: r[0])
+    return rows
+
+
+def _judge_memory_report(patterns: list[dict]) -> str:
+    """Deterministic report from mined pattern notes only — every
+    claim is a counted fact from the seeded events, labelled as such."""
+    # Most judge-legible patterns first, one per kind where possible:
+    # the Friday treat, Wednesday speed, Tuesday mess avoidance and
+    # shop loyalties tell the story better than raw strength order.
+    priority = ("dinner_out_habit", "prefers_fast", "avoids_mess",
+                "shop_affinity", "prefers_mess", "prefers_cheap",
+                "heavy_preference")
+    picked, seen_kinds = [], set()
+    for kind in priority:
+        for p in patterns:
+            if p["kind"] == kind and kind not in seen_kinds:
+                # Prefer the specific scope that carries the story.
+                if kind == "prefers_fast" and p["scope_label"] != "Wednesday lunch":
+                    continue
+                if kind == "dinner_out_habit" and p["weekday"] != 4:
+                    continue
+                if kind == "shop_affinity" and p.get("shop_id") != "al_taza":
+                    continue
+                picked.append(p)
+                seen_kinds.add(kind)
+                break
+    notes = [p["note"].removeprefix("Learned: ").rstrip(".")
+             for p in picked[:6]]
+    body = "; ".join(notes)
+    return ("Judge demo account — seeded history, not a real student. "
+            "Over the past five weeks this account's recorded habits: "
+            + body + ".")
+
+
+def seed_judge_demo(db, user: User, now: datetime | None = None) -> int:
+    """(Re)seed the demo judge account from scratch. Caller clears
+    demo rows first (ensure/reset do). Returns learning-event count."""
+    now = now or now_ist()
+    monday = now.date() - timedelta(days=now.weekday())
+    user.name = "Judge Demo"
+    user.weekly_allowance = 1000
+    user.veg = False
+    user.no_deep_fried = False
+    user.high_protein = True
+    user.heavy_frequency = "sometimes"
+    user.week_start = monday.isoformat()
+    user.next_class_at = None
+    user.mess_menu = None
+    for dt, kind, intent, shop_id, dish_id, dish_name, cost, travel, \
+            heavy, veg, status in _judge_seed_events(monday, now):
+        db.add(LearningEvent(
+            user_id=user.id, ts=dt.isoformat(), weekday=dt.weekday(),
+            meal=_meal_for(dt), kind=kind, intent=intent,
+            shop_id=shop_id, dish_name=dish_name, cost=cost,
+            travel_mins=travel, heavy=bool(heavy), veg=bool(veg)))
+        if status is not None:
+            db.add(MealEvent(
+                user_id=user.id, ts=dt.isoformat(), meal=_meal_for(dt),
+                shop_id=shop_id, dish_id=dish_id or "",
+                dish_name=dish_name, cost=int(cost or 0),
+                heavy=bool(heavy), status=status))
+    # Marker last: its presence means "judge history seeded, do not
+    # wipe on access". The miner ignores unknown kinds.
+    db.add(LearningEvent(
+        user_id=user.id, ts=now.isoformat(), weekday=now.weekday(),
+        meal=_meal_for(now), kind=JUDGE_SEED_KIND,
+        intent=JUDGE_SEED_VERSION))
+    # Demo squad presets (dated caps, named as demo friends).
+    db.add(SquadMember(user_id=user.id, name="Demo friend — Asha",
+                       cap=180, source="dated", set_days_ago=2,
+                       veg=False, no_deep_fried=False))
+    db.add(SquadMember(user_id=user.id, name="Demo friend — Rohan",
+                       cap=160, source="dated", set_days_ago=2,
+                       veg=False, no_deep_fried=False))
+    db.flush()
+    patterns = learned_patterns(db, user, now)
+    count = (db.query(LearningEvent)
+             .filter_by(user_id=user.id).count())
+    db.add(UserMemory(
+        user_id=user.id,
+        report_text=_judge_memory_report(patterns),
+        patterns_json=json.dumps(patterns),
+        event_count=count,
+        updated_at=now.isoformat()))
+    db.commit()
+    return count
+
+
+def ensure_judge_demo(db, user: User) -> bool:
+    """Seed the judge history on first demo access (converting any
+    pre-existing demo test state once); no-op afterwards."""
+    if user.id != "demo":
+        return False
+    marker = (db.query(LearningEvent)
+              .filter_by(user_id=user.id, kind=JUDGE_SEED_KIND).first())
+    if marker is not None:
+        return False
+    _clear_user_rows(db, user.id, include_learning=True)
+    db.flush()
+    seed_judge_demo(db, user)
+    return True
+
+
+def reset_user(db, user: User, restore_judge: bool = True):
+    _clear_user_rows(db, user.id)
     db.query(Ping).delete()  # pings are global, per shop — no user_id
+    if user.id == "demo":
+        # Demo reset restores the judge state, not a blank user:
+        # learning and memory are part of that state.
+        _clear_user_rows(db, user.id, include_learning=True)
+        db.flush()
+        if restore_judge:
+            seed_judge_demo(db, user)
+        else:
+            # Scenario seeding takes over the demo account; leave a
+            # marker so auto-seeding does not wipe the scenario on
+            # the next request. POST /api/reset restores the judge.
+            now = now_ist()
+            user.weekly_allowance = 1000
+            user.week_start = date.today().isoformat()
+            db.add(LearningEvent(
+                user_id=user.id, ts=now.isoformat(),
+                weekday=now.weekday(), meal=_meal_for(now),
+                kind=JUDGE_SEED_KIND, intent="scenario"))
+            db.commit()
+        return
     user.weekly_allowance = 1000
     user.week_start = date.today().isoformat()
     db.commit()
-    # Squad stays empty after reset — no default friends to re-seed.
+    # Real users: squad stays empty after reset — friends are real
+    # people added by username, and learning history is kept.

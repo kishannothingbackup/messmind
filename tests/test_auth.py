@@ -92,7 +92,7 @@ def test_demo_still_works_without_a_token():
     r = client.get("/api/auth/me")
     assert r.status_code == 200
     assert r.json()["demo"] is True
-    assert r.json()["username"] is None
+    assert r.json()["username"] == "judge"  # judge demo account
     r = client.get("/api/today?scenario=monday")
     assert r.status_code == 200
     assert r.json()["recommendation"]["type"] == "mess"

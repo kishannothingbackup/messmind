@@ -63,7 +63,7 @@ Money maths: `money_left = allowance − confirmed − unconfirmed`;
 | `POST /api/decide` | Same, with `{scenario, at}` body |
 | `GET /api/scenarios` | The three simulator states |
 | `POST /api/seed/{scenario}` | Load a demo state into the live store |
-| `POST /api/reset` | Fresh week, default squad |
+| `POST /api/reset` | Fresh week (demo: restores the judge account) |
 | `POST /api/commit` | Tap-to-commit: provisionally deduct a dish |
 | `POST /api/check-in` | Lazy confirm: `confirmed` / `ate_mess` / `adjusted` |
 | `POST /api/skip` | Skip a shop; 2nd skip asks why once |
@@ -77,10 +77,23 @@ Money maths: `money_left = allowance − confirmed − unconfirmed`;
 
 Accounts are real: passwords are PBKDF2-hashed, tokens are opaque
 random strings stored only as hashes, each account gets its own week,
-squad and history. No token → the shared `demo` user (what the demo
-page and a first-time judge see); a bad token → 401, never silently
-demo. The demo page has a small login box; the token lives in the
-browser's local storage.
+squad and history. A bad token → 401, never silently demo. The demo
+page has a small login box; the token lives in the browser's local
+storage.
+
+No token → the shared **judge demo account** ("Judge Demo",
+@judge): five past weeks of seeded, patterned history plus a
+lived-in current week, generated relative to today so it never goes
+stale — Wednesday-lunch speed preference, Friday Al Taza shawarma
+habit, Tuesday mess avoidance, Monday mess biriyani, Saturday
+sadhya, current-week spend with one pending check-in, two labelled
+demo-friend squad presets, mined learned patterns and a memory
+report composed deterministically from those patterns (labelled as
+seeded history). It seeds once on first demo access (converting any
+older demo test state), judge interactions then persist, and
+`POST /api/reset` on demo restores the judge state. Loading a
+scenario (`POST /api/seed/{scenario}`) replaces it until reset.
+Real registered users are never seeded.
 
 Every decision response carries `recommendation`, `alternatives`
 (max 2 per shop; mess always present when it is not the hero),
