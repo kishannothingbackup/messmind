@@ -161,6 +161,19 @@ class LearningEvent(Base):
     veg = Column(Boolean, default=False)
 
 
+class RankingCache(Base):
+    """One validated LLM ranking, cached so reloads do not re-call
+    the model. Keyed by a hash of user/date/meal/candidate-set/
+    history/context (app/ranking.py); short TTL; only validated AI
+    rankings are stored, never fallbacks. Invalidated on commit,
+    skip, chat intent and profile changes."""
+    __tablename__ = "ranking_cache"
+    cache_key = Column(String, primary_key=True)
+    user_id = Column(String, ForeignKey("users.id"))
+    ranking_json = Column(Text)
+    created_at = Column(String)                    # ISO datetime (IST)
+
+
 class UserMemory(Base):
     """LLM-written memory report, derived only from mined patterns and
     recent events. One row per user; refreshed lazily, never fabricated
@@ -742,7 +755,8 @@ def record_skip(db, user: User, shop_id: str, reason: str | None = None,
 
 
 def reset_user(db, user: User):
-    for model in (MealEvent, SkipRecord, SquadMember, BlindSession, DecisionLog):
+    for model in (MealEvent, SkipRecord, SquadMember, BlindSession, DecisionLog,
+                  RankingCache):
         db.query(model).filter_by(user_id=user.id).delete()
     db.query(Ping).delete()  # pings are global, per shop — no user_id
     user.weekly_allowance = 1000

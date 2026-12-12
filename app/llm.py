@@ -1,9 +1,15 @@
-"""MessMind LLM layer — narration and pattern reading only.
+"""MessMind LLM layer — ranking, chat reading, narration, memory.
 
-The engine decides; the model explains. Hard limits are never computed
-here. With no GEMINI_API_KEY set, everything falls back to honest
-template sentences built from the engine's own trace — the app must
-work with the LLM down.
+Architecture: deterministic guardrails around the model. The engine
+decides what is allowed (budget, vetoes, cooldown, group cap, hours,
+class feasibility) and emits a candidate set; rank_candidates() asks
+the model to order only those candidates for taste, variety and
+mood, and the server validates every returned dish_id against the
+set before applying it. Hard limits are never computed here and the
+model can never introduce a shop, dish or price. With no
+GEMINI_API_KEY set — or on any model failure — the deterministic
+fallback ranking stands, labelled as fallback, and templates answer
+narration. The app must work with the LLM down.
 """
 from __future__ import annotations
 
@@ -36,6 +42,10 @@ def explain_decision(decision: dict) -> str:
     budget = decision.get("budget", {})
     if not rec:
         text = "Nothing fits every rule right now — every option is blocked, and the trace says why."
+        return _maybe_polish(text)
+    if decision.get("ranking_source") == "ai" and rec.get("ai_reason"):
+        text = (f"{rec['shop_name']} — {rec['dish']} at "
+                f"Rs.{rec['landed_cost']} a head. {rec['ai_reason']}")
         return _maybe_polish(text)
     if rec["type"] == "mess":
         saving = ""
@@ -73,6 +83,67 @@ def _maybe_polish(text: str) -> str:
         return out or text
     except Exception:
         return text
+
+
+def rank_candidates(context: dict, candidates: list) -> dict | None:
+    """Ask Gemini to rank guardrail-approved candidates.
+
+    `candidates` are prompt-shaped dicts (app/ranking.candidate_for_
+    prompt); `context` is ranking.build_ranking_context output.
+    Returns the model's raw parsed JSON {"ranked": [{"dish_id",
+    "reason"}], "mess_note": ...} or None when unavailable. The
+    caller MUST validate with ranking.validate_ranking — this
+    function trusts nothing and repairs nothing."""
+    if not GEMINI_API_KEY or not candidates:
+        return None
+    import json as _json
+    prompt = (
+        "You are MessMind, a campus eating steward for a hostel student "
+        "in Kerala. Deterministic guardrails have already approved every "
+        "candidate below: each fits the budget cap, diet vetoes, heavy-"
+        "food cooldown, group limits, opening hours and class timing. "
+        "Your job is the judgement rules cannot do: rank them for this "
+        "student, this meal, today.\n\n"
+        "Reason about: taste and how satisfying the dish sounds; variety "
+        "and repetition against recent_history (do not crown the same "
+        "dish or shop day after day); whether today calls for a treat "
+        "(healthy pool, rollover saved, Friday/weekend mood) or for "
+        "saving (tight pool, shortfall — then mess or the cheapest good "
+        "option should win); the mess dish today (a special mess meal "
+        "can genuinely be the best pick; plain mess repeated for days "
+        "is a reason to go out); learned_patterns and memory_report; "
+        "walk time and class tightness; squad context. The cheapest "
+        "option is not automatically the best when the pool is healthy. "
+        "Mess is a real option, not a default.\n\n"
+        f"CONTEXT (JSON): {_json.dumps(context)}\n\n"
+        f"CANDIDATES (JSON): {_json.dumps(candidates)}\n\n"
+        "Rank the hero plus up to 7 alternatives. Use ONLY dish_id "
+        "values from CANDIDATES, each at most once. Never invent a "
+        "dish, shop, price or fact; reasons may quote only costs and "
+        "facts given above. Each reason: one short plain sentence a "
+        "student would find convincing, no hype. mess_note: one short "
+        "sentence on why mess is or is not the pick today.\n"
+        "Reply with ONLY a JSON object, no other text: "
+        '{"ranked": [{"dish_id": "...", "reason": "..."}], '
+        '"mess_note": "..."}'
+    )
+    try:
+        import httpx
+        resp = httpx.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}",
+            json={"contents": [{"parts": [{"text": prompt}]}]},
+            timeout=15.0)
+        data = resp.json()
+        text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        if text.startswith("```"):
+            text = text.strip("`").strip()
+            if text.lower().startswith("json"):
+                text = text[4:].strip()
+        parsed = _json.loads(text)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
 
 
 CHAT_INTENTS = ("cheaper", "different", "skip", "set_allowance", "veg",

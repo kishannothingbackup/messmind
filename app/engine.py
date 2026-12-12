@@ -1,9 +1,18 @@
-"""MessMind decision engine — pure, deterministic, no I/O.
+"""MessMind guardrail engine — pure, deterministic, no I/O.
 
-Same snapshot in, same decision out. The benchmark, the simulator and
-unit tests all drive this core directly, without HTTP, database or LLM.
+Architecture (12 Dec 2026): deterministic guardrails around an LLM
+ranker. This module owns everything that must never be wrong — money
+maths, vetoes, cooldown, group cap, opening hours, class feasibility
+and skip mutes — and emits the candidate set of dishes allowed right
+now, plus a deterministic fallback ranking of that set. The API layer
+may then ask the LLM to rank *only those candidates* for taste,
+variety and mood, validating every returned dish_id against the set;
+if the model is down or invents an id, this fallback ranking stands
+and is labelled as such. Same snapshot in, same guardrails and same
+fallback out. The benchmark, simulator and unit tests drive this core
+directly, without HTTP, database or LLM.
 
-The 11 rules (see the architecture doc):
+The 11 guardrail rules (see the architecture doc):
  1 Meal routing by clock            7 Class-break cutoff (soft)
  2 Mess parity at Rs.0              8 Group intersection
  3 Weekly burn (safe daily burn)    9 Skip learning
@@ -35,22 +44,27 @@ budget cap, cooldown block, veg/no-fried vetoes and group cap are
 never overridden. Total learned adjustment per option is capped at
 +/-15 points.
 
-Mess vs outside scoring (rebalanced 12 Dec 2026, Kishan: mess was the
-highlighted pick at every meal because it scored an unbeatable 100):
-mess is the baseline option, not the automatic winner. Mess scores
-MESS_BASE_SCORE (65) + special-dish bonus + ate-out-last-meal bonus +
-learned adjustment. Outside dishes score on a comparable 0-100 scale
-from price-vs-cap, walk time, light/protein, tight/unverified
-penalties, a variety bonus when mess has repeated, and the learned
-adjustment (see _outside_score). Mess still wins when money is tight
-(price-vs-cap collapses the outside score), when hard rules block the
-outside options, and on genuinely good mess days; a healthy pool with
-a cheap, near outside option now headlines outside, with mess listed
-in alternatives as the Rs.0 fallback. Ties go to mess.
+Fallback scoring (used when the LLM ranker is unavailable, and to
+prefilter its candidate list): mess scores MESS_BASE_SCORE (65) +
+special-dish bonus + ate-out-last-meal bonus + learned adjustment.
+Outside dishes score on a comparable 0-100 scale from price-vs-cap,
+walk time, light/protein, tight/unverified penalties, a variety
+bonus when mess has repeated, and the learned adjustment (see
+_outside_score). Price points saturate once a dish costs at most
+half the cap: below that, being Rs.10 cheaper earns nothing, so the
+fallback stops crowning the cheapest canteen combo every day and
+walk/flags/learned signals decide among comfortably-affordable
+dishes. Mess still wins when money is tight (price-vs-cap collapses
+the outside score), when hard rules block the outside options, and
+on genuinely good mess days. Ties go to mess. Alternatives are
+diversified (max 2 per shop, mess always present when it is not the
+hero) — a presentation guarantee applied to both rankings.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+
+from .ranking import diversify_alternatives
 
 # Meal windows as (open minute, close minute). Outside these, the engine
 # decides for the next upcoming meal and says so.
@@ -260,6 +274,7 @@ MESS_SPECIAL_BONUS = 6.0    # biriyani/sadhya/majboos/fish-fry days
 MESS_AFTER_OUT_BONUS = 5.0  # ate out last meal -> mess balances week
 OUTSIDE_BASE_SCORE = 35.0   # + price (<=40) + walk (<=25) + extras
 VARIETY_BONUS = 8.0         # mess repeated -> outside gets a change-up
+PRICE_SATURATION_SHARE = 0.5  # at/below half the cap, cheaper earns no more
 
 
 def _is_special_mess_dish(dish: dict) -> bool:
@@ -317,16 +332,49 @@ def _variety_state(history, now: datetime, meal: str, mess_dish_name):
     return streak, ate_out_last, repeat
 
 
+def _repeat_penalty(history, now: datetime, meal: str,
+                    dish_name: str, shop_id: str) -> float:
+    """Fallback-only repetition penalty: same dish in the last 3
+    meals -12, same shop as the last meal -4. The LLM ranker reasons
+    about variety properly; this just stops the deterministic
+    fallback crowning yesterday's exact pick again. History without
+    dish names (scenarios) can only trigger the shop penalty."""
+    entries = []
+    for h in history or []:
+        if not h.get("date") or h.get("meal") not in MEAL_ORDER:
+            continue
+        try:
+            d = datetime.fromisoformat(h["date"]).date()
+        except ValueError:
+            continue
+        slot = (d, MEAL_ORDER.index(h["meal"]))
+        if slot >= (now.date(), MEAL_ORDER.index(meal)):
+            continue
+        entries.append((slot, h))
+    entries.sort(key=lambda e: e[0])
+    recent = [h for _, h in entries[-3:]]
+    if any(h.get("dish") == dish_name and h.get("shop_id") == shop_id
+           for h in recent):
+        return -12.0
+    if recent and recent[-1].get("shop_id") == shop_id:
+        return -4.0
+    return 0.0
+
+
 def _outside_score(landed: int, eff_cap: int, travel_mins: int,
                    dish: dict, user: dict, tight: bool, verified: bool,
                    variety_bonus: float):
     """Outside dish score, 0-100, comparable with mess's 65 base.
 
       35 base appeal
-      + 40 * (1 - landed/eff_cap)   price vs cap: at 25% of cap +30,
-                                     at 70% +12, at 100% +0 — this is
-                                     what makes tight money hand the
-                                     win back to mess automatically
+      + price points, saturating: 40 * (1 - max(landed, cap/2)/cap)
+                                     at <=50% of cap +20 (flat — a
+                                     Rs.33 combo no longer beats a
+                                     Rs.100 biriyani on price alone
+                                     when both fit comfortably),
+                                     at 70% +12, at 100% +0 — the
+                                     steep end is what makes tight
+                                     money hand the win back to mess
       + 25 * max(0, 1 - travel/25)  walk: 3 min +22, 12 min +13,
                                      22 min +3 (travel is the actual
                                      journey — auto minutes when the
@@ -336,7 +384,9 @@ def _outside_score(landed: int, eff_cap: int, travel_mins: int,
       + variety bonus (mess repeated), learned adjustment added by
         the caller (bounded +/-15)
     Returns (score_before_learned, parts_dict for the trace)."""
-    price_pts = 40.0 * max(0.0, 1 - landed / eff_cap) if eff_cap > 0 else 0.0
+    price_pts = (40.0 * max(0.0, 1 - max(landed, PRICE_SATURATION_SHARE * eff_cap)
+                            / eff_cap)
+                 if eff_cap > 0 else 0.0)
     walk_pts = 25.0 * max(0.0, 1 - travel_mins / 25)
     parts = {"base": OUTSIDE_BASE_SCORE, "price": round(price_pts, 1),
              "walk": round(walk_pts, 1)}
@@ -632,6 +682,10 @@ def decide(snapshot: dict) -> dict:
                 "landed_cost": 0, "travel_mins": 2, "travel_mode": "walk",
                 "score": max(0.0, min(100.0, round(mess_score + adj, 1))),
                 "tight": False, "unverified": False,
+                "veg": bool(passing[0].get("veg")),
+                "fried": bool(passing[0].get("fried")),
+                "heavy": bool(passing[0].get("heavy")),
+                "protein": bool(passing[0].get("protein")),
                 "reasons": mess_reasons,
                 "_score_parts": mess_parts,
             }
@@ -705,7 +759,11 @@ def decide(snapshot: dict) -> dict:
                 affinity=affinity_by_shop.get(shop_id))
             if adj:
                 score_parts["learned"] = adj
-            score = max(0.0, min(100.0, round(score + adj, 1)))
+            repeat = _repeat_penalty(history, now, meal,
+                                     dish["name"], shop_id)
+            if repeat:
+                score_parts["repeat"] = repeat
+            score = max(0.0, min(100.0, round(score + adj + repeat, 1)))
             reasons = [f"Rs.{landed}/head ({travel_mode})"]
             if eff_cap > 0 and landed <= 0.7 * eff_cap:
                 reasons.append(
@@ -728,58 +786,71 @@ def decide(snapshot: dict) -> dict:
                                (f" · last ping {mins_ago}m ago" if mins_ago is not None else " · no recent ping"))
             if count == 1:
                 reasons.append("skipped once before — watching it")
+            if repeat <= -12:
+                reasons.append("You had this recently")
             candidates.append({
                 "type": "outside", "shop_id": shop_id, "shop_name": shop["name"],
                 "dish": dish["name"], "dish_id": dish["dish_id"],
                 "landed_cost": landed, "travel_mins": travel_mins,
                 "travel_mode": travel_mode, "score": score,
                 "tight": tight, "unverified": not verified,
+                "veg": bool(dish.get("veg")), "fried": bool(dish.get("fried")),
+                "heavy": bool(dish.get("heavy")),
+                "protein": bool(dish.get("protein")),
                 "reasons": reasons, "_learned_parts": learned_parts,
                 "_score_parts": score_parts,
             })
 
     candidates.sort(key=lambda c: (-c["score"], c["landed_cost"]))
 
-    # --- Assemble -----------------------------------------------------------
-    # Mess (base 65 + bonuses) vs best outside on the same 0-100 scale;
-    # ties go to mess. Tight money collapses the outside price points,
-    # so mess wins those weeks without any special case; a healthy
-    # pool with a cheap near option headlines outside and mess drops
-    # into alternatives at its score position as the Rs.0 fallback.
+    # --- Assemble the candidate set + fallback ranking -------------------
+    # Every option that survived the guardrails, mess included, in
+    # fallback order (score desc, ties to mess, then cheaper first).
+    # This pool is the LLM ranker's whole universe: the API layer may
+    # reorder it, never extend it. The ranking assembled here is the
+    # deterministic fallback, labelled as such in the payload.
     def _parts_str(option):
         return ", ".join(f"{k} {v:+g}" if k != "base" else f"base {v:g}"
                          for k, v in option.get("_score_parts", {}).items())
 
+    pool = list(candidates)
+    if mess_option is not None:
+        pool.append(mess_option)
+    pool.sort(key=lambda c: (-c["score"],
+                             0 if c["type"] == "mess" else 1,
+                             c["landed_cost"]))
+
     recommendation = None
     alternatives: list[dict] = []
-    if mess_option is not None and (
-            not candidates or mess_option["score"] >= candidates[0]["score"]):
-        cheapest_out = min((c["landed_cost"] for c in candidates), default=None)
-        if cheapest_out is not None:
-            mess_option["reasons"].append(f"Saves Rs.{cheapest_out}/head vs the cheapest outside option")
-        recommendation = mess_option
-        alternatives = candidates
-        trace.append(
-            f"Mess wins {mess_option['score']} ({_parts_str(mess_option)})"
-            + (f" vs best outside {candidates[0]['score']} "
-               f"({candidates[0]['shop_name']} — {candidates[0]['dish']}: "
-               f"{_parts_str(candidates[0])})." if candidates else
-               " — no outside option fits every rule."))
-    elif candidates:
-        recommendation = candidates[0]
-        alternatives = candidates[1:]
-        if mess_option is not None:
-            mess_option["reasons"].append(
-                "Mess is still there at Rs.0 if you want to save")
-            alternatives = sorted(alternatives + [mess_option],
-                                  key=lambda c: (-c["score"], c["landed_cost"]))
+    if pool:
+        recommendation = pool[0]
+        alternatives = diversify_alternatives(pool[1:], recommendation)
+        if recommendation["type"] == "mess":
+            cheapest_out = min((c["landed_cost"] for c in candidates),
+                               default=None)
+            if cheapest_out is not None:
+                recommendation["reasons"].append(
+                    f"Saves Rs.{cheapest_out}/head vs the cheapest outside option")
             trace.append(
-                f"Outside pick wins {recommendation['score']} "
-                f"({recommendation['shop_name']} — {recommendation['dish']}: "
-                f"{_parts_str(recommendation)}) vs mess "
-                f"{mess_option['score']} ({_parts_str(mess_option)}) — "
-                "mess stays in alternatives as the Rs.0 fallback.")
-        trace.append(f"Top outside pick: {recommendation['shop_name']} — {recommendation['dish']}.")
+                f"Mess wins the fallback ranking {recommendation['score']} "
+                f"({_parts_str(recommendation)})"
+                + (f" vs best outside {candidates[0]['score']} "
+                   f"({candidates[0]['shop_name']} — {candidates[0]['dish']}: "
+                   f"{_parts_str(candidates[0])})." if candidates else
+                   " — no outside option fits every rule."))
+        else:
+            if mess_option is not None:
+                mess_option["reasons"].append(
+                    "Mess is still there at Rs.0 if you want to save")
+                trace.append(
+                    f"Outside pick wins the fallback ranking "
+                    f"{recommendation['score']} ({recommendation['shop_name']} "
+                    f"— {recommendation['dish']}: "
+                    f"{_parts_str(recommendation)}) vs mess "
+                    f"{mess_option['score']} ({_parts_str(mess_option)}) — "
+                    "mess stays in alternatives as the Rs.0 fallback.")
+            trace.append(f"Top outside pick: {recommendation['shop_name']} — "
+                         f"{recommendation['dish']}.")
     else:
         trace.append("Nothing fits every rule — mess is out and every outside option is blocked.")
 
@@ -793,6 +864,15 @@ def decide(snapshot: dict) -> dict:
         recommendation["reasons"].extend(learned_notes)
         if rollover_note:
             recommendation["reasons"].append(rollover_note)
+    # Internal pool copies keep the score/learned parts so the API
+    # layer can re-derive hero notes if the LLM reorders; the public
+    # options never expose underscore fields. The API layer pops the
+    # pool before logging/responding.
+    candidate_pool = []
+    for option in pool:
+        copy = dict(option)
+        copy["reasons"] = list(option.get("reasons", []))
+        candidate_pool.append(copy)
     for option in ([recommendation] if recommendation else []) + alternatives:
         option.pop("_learned_parts", None)
         option.pop("_score_parts", None)
@@ -821,6 +901,14 @@ def decide(snapshot: dict) -> dict:
         "cooldown": {"active": cooldown_active, "heavy_in_4_days": heavy_count},
         "recommendation": recommendation,
         "alternatives": alternatives,
+        # Ranking provenance: the engine's own ranking is always the
+        # deterministic fallback; the API layer upgrades this to "ai"
+        # only when a validated LLM ranking was actually applied.
+        "ranking_source": "fallback",
+        "ai_reasons": {},
+        "mess_note": None,
+        "_candidate_pool": candidate_pool,
+        "_rollover_note": rollover_note,
         "learned_notes": learned_notes,
         "blocked": blocked,
         "muted": muted_list,

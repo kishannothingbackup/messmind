@@ -143,12 +143,14 @@ def _two_shop_snapshot(learned):
         "history": [],
         "mess": {"available": False, "dishes": []},
         "squad": [], "blind": None,
-        # Slow shop is cheaper (Rs.20 vs Rs.90), so its price points
-        # beat the quick shop's walk points until a learned
-        # prefers_fast pattern flips it. (Walk time scores since the
-        # 12 Dec rebalance, so equal prices would already pick quick.)
+        # Slow shop is much cheaper (Rs.20 vs Rs.180 at a Rs.214 cap),
+        # so its price points beat the quick shop's walk points until
+        # a learned prefers_fast pattern flips it. (Price points
+        # saturate at half the cap since the LLM-ranker redesign, so
+        # the quick shop must cost over half the cap for price to
+        # matter at all in the fallback ranking.)
         "catalog": [shop("slow_place", "Slow Place", 14, 20),
-                    shop("quick_place", "Quick Place", 3, 90)],
+                    shop("quick_place", "Quick Place", 3, 180)],
         "pings": {"slow_place": {"status": "open", "mins_ago": 5},
                   "quick_place": {"status": "open", "mins_ago": 5}},
         "habits": seed_data.WEEKDAY_HABITS,

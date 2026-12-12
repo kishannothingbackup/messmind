@@ -2,9 +2,16 @@
 
 Cases are realistic CUSAT scenarios across six categories, each with a
 machine-checkable ground truth and a realistic one-sentence naive
-prompt. The runner grades the engine against ground truth (a spec
-check — never reported as a benchmark result) and, when a
-GEMINI_API_KEY is set, grades two LLM baselines live:
+prompt. The runner grades the guardrail engine against ground truth
+(a spec check — never reported as a benchmark result). Benchmark
+decisions use the deterministic fallback ranking, never the LLM
+ranker: the cases test that hard rules (cap, vetoes, cooldown, group,
+class, staleness) hold regardless of who ranks, and numbers must be
+reproducible. The LLM ranker is validated separately (candidate-set
+validation, fallback and cache tests in tests/test_ranking.py) and
+can be measured live later against the same ground truth, since its
+picks are confined to the guardrail-approved candidate set. When a
+GEMINI_API_KEY is set, the runner also grades two LLM baselines live:
   - naive: the chatbot gets only the one-sentence prompt.
   - same_inputs: the LLM gets everything MessMind knows.
 Without a key both baselines are reported as pending, honestly.
@@ -413,6 +420,8 @@ def run(live_llm: bool = False):
     total = len(cases)
     return {
         "total_cases": total,
+        "ranking_mode": "deterministic fallback (guardrails + score); "
+                        "LLM ranker not used in benchmark cases",
         "engine": {"label": "spec_check — engine vs its own ground truth, NOT a benchmark result",
                    "failures": engine_failures,
                    "pass_rate": round((total - engine_failures) / total * 100, 1)},

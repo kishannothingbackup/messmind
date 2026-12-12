@@ -3,9 +3,17 @@
 Weekly campus eating steward for CUSAT students. Hack For Tomorrow 2026,
 Govt. Model Engineering College, Kochi. Theme: Cognition.
 
-One line: **11 rules in the engine, 1 question on screen, 6 visible
-thinking moments.** The week is the unit, the group is the user, and the
-hostel mess at ₹0 is the baseline every decision is measured against.
+One line: **deterministic guardrails around an AI ranker, 1 question
+on screen, 6 visible thinking moments.** The engine owns everything
+that must never be wrong — budget maths, vetoes, cooldown, group cap,
+opening hours, class feasibility — and emits the candidate set of
+dishes allowed right now. The LLM then ranks only those candidates
+for taste, variety, repetition and treat-worthiness; the server
+validates every returned dish_id against the set, and if the model
+is down or invents an id, a deterministic fallback ranking stands,
+labelled as fallback. The week is the unit, the group is the user,
+and the hostel mess at ₹0 is the baseline every decision is measured
+against.
 
 ## Run locally
 
@@ -26,14 +34,12 @@ python -m app.benchmark                 # 40-case benchmark (spec check;
                                         # LLM baselines pending without a key)
 ```
 
-## The engine rules
+## The guardrail rules
 
 1. Meal routing by clock (breakfast / lunch / dinner); closed shops excluded.
-2. Mess parity — today's mess at ₹0 always competes as a strong but
-   beatable baseline (score 65 + special-dish/after-out bonuses vs
-   outside scored on price-vs-cap, walk and variety): mess wins tight
-   weeks and good mess days, a healthy pool headlines outside with
-   mess as the ₹0 fallback.
+2. Mess parity — today's mess at ₹0 is always in the candidate set
+   as a strong but beatable baseline, and always present in the
+   alternatives when it is not the hero.
 3. Weekly burn — safe today = money left ÷ days left.
 4. Later-meal reserve — hold back money for a usual dinner-out tonight.
 5. Rest-of-week check — planned outs vs money left.
@@ -67,7 +73,7 @@ Money maths: `money_left = allowance − confirmed − unconfirmed`;
 | `POST /api/ping` | Crowd availability ping |
 | `POST /api/auth/register` · `/api/auth/login` | Email + password accounts; returns a bearer token |
 | `GET /api/auth/me` · `POST /api/auth/logout` | Who is signed in; revoke the token |
-| `POST /api/benchmark/run?live=true` | 40-case benchmark |
+| `POST /api/benchmark/run?live=true` | 40-case benchmark (deterministic fallback ranking; LLM baselines live) |
 
 Accounts are real: passwords are PBKDF2-hashed, tokens are opaque
 random strings stored only as hashes, each account gets its own week,
@@ -76,16 +82,37 @@ page and a first-time judge see); a bad token → 401, never silently
 demo. The demo page has a small login box; the token lives in the
 browser's local storage.
 
-Every decision response carries `recommendation`, `alternatives`,
-`blocked` (each with a why), `budget`, `trace` and the six `moments`
-flags. API docs: `/docs`.
+Every decision response carries `recommendation`, `alternatives`
+(max 2 per shop; mess always present when it is not the hero),
+`blocked` (each with a why), `budget`, `trace`, the six `moments`
+flags, and ranking provenance: `ranking_source` (`"ai"` or
+`"fallback"`), `ai_reasons` (dish_id → one-line reason, only when the
+model actually ranked) and `mess_note`. API docs: `/docs`.
 
-## LLM boundary
+## LLM boundary — model inside, checks around it
 
-The engine decides; the model explains. `GEMINI_API_KEY` enables
-narration polish and the live benchmark baselines. Without it, templates
-answer and the baselines report pending. The engine never waits on the
-model and the model never invents a shop, price, or budget number.
+Guardrails first: the engine filters the catalog by cap, vetoes,
+cooldown, group intersection, opening hours, class feasibility and
+skip mutes, producing the candidate set. The ranker sees a prefiltered
+slice (top ~14 by fallback score, max 3 per shop, always including
+mess, the cheapest outside option and one treat option) plus context — weekday/meal,
+today's mess dish, pool state, last ~10 meals, learned patterns and
+memory report, preferences, squad — and returns ranked dish_ids with
+one-line reasons. The server validates: a hallucinated hero discards
+the ranking, hallucinated alternatives and duplicates are dropped,
+prices always come from the catalog, and a reason quoting a wrong
+rupee amount is dropped. Validated rankings are cached in the DB
+(30-min TTL, keyed by user/date/meal/candidate-set/history/context;
+invalidated on commit, skip, check-in and chat intent) so reloads do
+not re-call the model; fallbacks are never cached. Scenario decisions
+and the 40-case benchmark always use the deterministic fallback
+ranking, so their numbers are reproducible; the fallback score
+saturates price points below half the cap and penalises repeating
+yesterday's dish, so it does not crown the cheapest combo daily.
+`GEMINI_API_KEY` enables the ranker, chat, narration polish and the
+live benchmark baselines. Without it, the labelled fallback ranks and
+templates answer. The model never invents a shop, dish, price or
+budget number that can reach the screen.
 
 ## Data — provenance (12 Dec 2026)
 

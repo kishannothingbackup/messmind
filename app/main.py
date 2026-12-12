@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import benchmark as bench
-from . import llm, seed_data, store
+from . import llm, ranking, seed_data, store
 from .engine import decide, resolve_meal
 
 app = FastAPI(title="MessMind", version="0.1.0",
@@ -187,8 +187,56 @@ def _snapshot(db: Session, at: str | None, scenario: str | None,
 
 def _run_decision(db: Session, snap: dict, now: datetime,
                   user_id: str, scenario: str | None):
-    """Run the engine on a snapshot, log it, and explain it."""
+    """Guardrails first, then (live only) the LLM ranker.
+
+    decide() applies every hard rule and returns the allowed
+    candidate pool plus a deterministic fallback ranking. For live
+    decisions the model ranks a prefiltered slice of that pool; the
+    ranking is validated dish_id by dish_id and cached. Scenario
+    decisions stay deterministic so demo/benchmark numbers are
+    stable. Any model/cache failure leaves the labelled fallback —
+    never a fake AI pick."""
     decision = decide(snap)
+    pool = decision.pop("_candidate_pool", [])
+    if scenario is not None:
+        ranking.apply_fallback(decision, "scenario state, deterministic")
+    elif pool:
+        try:
+            memory = _memory_row(db, user_id)
+            decision["_candidate_pool"] = pool  # context builder reads mess
+            context = ranking.build_ranking_context(
+                decision, snap, memory.report_text if memory else None)
+            decision.pop("_candidate_pool", None)
+            shortlist = ranking.prefilter_candidates(pool)
+            allowed = {c["dish_id"] for c in shortlist}
+            key = ranking.cache_key(user_id, decision, context, shortlist)
+            validated = ranking.cache_get(db, key, now, allowed)
+            if validated is not None:
+                ranking.apply_ranking(decision, pool, validated,
+                                      from_cache=True)
+            else:
+                raw = llm.rank_candidates(
+                    context,
+                    [ranking.candidate_for_prompt(c) for c in shortlist])
+                validated = ranking.validate_ranking(raw, allowed)
+                if validated is not None:
+                    ranking.cache_put(db, key, user_id, validated, now)
+                    ranking.apply_ranking(decision, pool, validated)
+                else:
+                    ranking.apply_fallback(
+                        decision,
+                        "AI ranker unavailable or returned an invalid ranking")
+        except Exception:  # noqa: BLE001 - ranking must never break decide
+            try:
+                db.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            if decision.get("ranking_source") != "ai":
+                ranking.apply_fallback(decision, "AI ranker error")
+    else:
+        ranking.apply_fallback(decision, "no candidate fits the guardrails")
+    decision.pop("_candidate_pool", None)
+    decision.pop("_rollover_note", None)
     db.add(store.DecisionLog(user_id=user_id, ts=now.isoformat(),
                              scenario=scenario,
                              decision_json=json.dumps(decision)))
@@ -328,6 +376,9 @@ def _chat_context(decision: dict, memory_report: str | None = None) -> dict:
                     for b in decision.get("blocked", [])[:6]],
         "budget": decision.get("budget", {}),
         "learned_notes": decision.get("learned_notes", []),
+        "ranking_source": decision.get("ranking_source"),
+        "ai_reasons": decision.get("ai_reasons", {}),
+        "mess_note": decision.get("mess_note"),
     }
     if memory_report:
         # What the app remembers about this user's habits, written
@@ -585,6 +636,7 @@ def chat(body: ChatIn, db: Session = Depends(get_db),
             travel_mins=pick_before.get("travel_mins"),
             heavy=heavy, veg=veg)
         _maybe_refresh_memory(db, user)
+        ranking.cache_invalidate(db, user_id)
     return {"reply": reply, "intent": intent, "action": action,
             "decision": decision}
 
@@ -654,6 +706,7 @@ def commit(body: CommitIn, db: Session = Depends(get_db),
         shop_id=body.shop_id, dish_name=dish["name"],
         cost=int(dish["price"]), travel_mins=shop["walk_mins"],
         heavy=bool(dish.get("heavy")), veg=bool(dish.get("veg")))
+    ranking.cache_invalidate(db, user_id)
     _maybe_refresh_memory(db, user)
     return {"commit_id": ev.id, "status": "committed", "amount": ev.cost,
             "dish": dish["name"], "shop": shop["name"],
@@ -673,6 +726,7 @@ def check_in(body: CheckInIn, db: Session = Depends(get_db),
         db, user_id, store.now_ist(), kind="checkin", meal=ev.meal,
         intent=body.outcome, shop_id=ev.shop_id, dish_name=ev.dish_name,
         cost=ev.cost, heavy=bool(ev.heavy) or heavy, veg=veg)
+    ranking.cache_invalidate(db, user_id)
     return {"commit_id": ev.id, "status": ev.status, "amount": ev.cost}
 
 
@@ -688,6 +742,7 @@ def skip(body: SkipIn, db: Session = Depends(get_db),
     # (False) rather than guessed.
     store.log_learning_event(
         db, user_id, now, kind="skip", meal=meal, shop_id=body.shop_id)
+    ranking.cache_invalidate(db, user_id)
     out = {"shop_id": body.shop_id, "skip_count": rec.count,
            "muted_until": rec.muted_until, "hidden": bool(rec.hidden)}
     if rec.count == 2:
