@@ -132,11 +132,18 @@
     .when-actions{margin-left:0;width:100%}
     .when-actions .btn{flex:1;padding:0 12px}
   }
-  .status{font-size:.82rem;font-weight:700;color:var(--muted)}
+  .status{font-size:.9rem;font-weight:800;color:var(--muted);margin:-6px 4px 14px}
   .status.live{display:none}
-  .status.snapshot{background:var(--warn-bg);color:var(--warn-ink);border-radius:12px;padding:7px 12px;font-weight:800}
-  .signout{border:2px solid var(--line);background:transparent;color:var(--ink);border-radius:14px;padding:0 18px;font-weight:800;font-size:.87rem;min-height:44px;white-space:nowrap}
+  .status.snapshot{background:var(--warn-bg);color:var(--warn-ink);border-radius:16px;
+    padding:11px 16px;line-height:1.45}
+  .account-box{margin-top:16px;background:var(--surface);border:1px solid var(--line);
+    border-radius:32px;padding:22px 26px;box-shadow:var(--soft)}
+  .account-box .account-who{margin:0 0 14px;color:var(--muted);font-weight:700;line-height:1.5;overflow-wrap:anywhere}
+  .account-box .account-who b{color:var(--ink)}
+  .signout{width:100%;border:2px solid var(--line);background:transparent;color:var(--ink);
+    border-radius:16px;padding:0 18px;font-weight:900;font-size:.98rem;min-height:54px}
   .signout:hover{border-color:var(--coral);color:var(--coral-deep)}
+  .signout:active{transform:scale(.99)}
   main{max-width:1180px;margin:0 auto;padding:18px 20px 24px}
   .greeting{margin:4px 4px 16px;display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 16px}
   .greeting h1{font-size:clamp(1.6rem,2.8vw,2.2rem);font-weight:900;letter-spacing:-.02em;margin:0}
@@ -258,7 +265,7 @@
     .alt-thumb{width:68px;height:68px}
   }
 
-  .chat{background:var(--surface);border:1px solid var(--line);border-radius:32px;box-shadow:var(--soft);overflow:hidden;display:flex;flex-direction:column;margin-top:16px;padding-bottom:20px}
+  .chat{background:var(--surface);border:1px solid var(--line);border-radius:32px;box-shadow:var(--soft);overflow:hidden;display:flex;flex-direction:column;margin-top:14px;padding-bottom:20px}
   .chat-head{padding:20px 24px 0;display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 14px}
   .chat-head h3{margin:0}
   .chat-head p{margin:0;color:var(--muted);font-size:.93rem;line-height:1.5;flex:1;min-width:240px;font-weight:600}
@@ -478,9 +485,8 @@
     .appbar .wordmark .leaf::after{top:5px;left:8px;width:11px;height:11px}
     .when-btn{padding:0 10px;gap:6px;font-size:.86rem;border-radius:13px;white-space:nowrap}
     .when-btn svg{width:17px;height:17px}
-    .signout{border:0;background:transparent;padding:0 4px;font-size:.86rem}
-    .status{display:none}
-    .status.snapshot{display:block;order:5;flex:1 1 100%;text-align:center}
+    .status{margin:-2px 2px 10px}
+    .account-box{padding:18px 16px;border-radius:26px}
     .when-panel{padding:16px}
     .when-panel input{font-size:16px;min-width:0}
 
@@ -489,9 +495,9 @@
     .greeting h1{font-size:1.45rem}
 
     /* Hero: plate left, price/walk/cap beside it, then the pick. */
-    .hero{padding:16px;border-radius:28px;gap:12px}
+    .hero{padding:14px 16px;border-radius:28px;gap:10px}
     .hero-plate-wrap{order:-1;display:flex;align-items:center;gap:14px;margin:0;min-width:0}
-    .hero-plate{width:96px;flex:none;margin:0;padding:6px}
+    .hero-plate{width:80px;flex:none;margin:0;padding:5px}
     .price-card{position:static;transform:none;flex:1 1 auto;min-width:0;width:auto;max-width:none;
       padding:10px 14px;gap:12px;border-radius:18px}
     .price-card .amt{font-size:1.35rem;white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -500,14 +506,14 @@
     .price-card .meta .note{font-size:.8rem}
     .hero-main{text-align:left}
     .hero-eyebrow{justify-content:flex-start;font-size:.84rem;line-height:1.35;margin-bottom:6px}
-    .hero h2{font-size:1.55rem;margin-bottom:4px}
+    .hero h2{font-size:1.5rem;margin-bottom:3px}
     .hero .shop{font-size:.98rem;margin-bottom:6px}
     .hero .explain{font-size:.88rem;line-height:1.45;margin:0 0 10px}
     .hero .learned{font-size:.84rem;margin-bottom:10px}
-    .reasons{justify-content:flex-start;gap:6px;margin-bottom:12px}
+    .reasons{justify-content:flex-start;gap:6px;margin-bottom:10px}
     .reasons span{padding:6px 12px;font-size:.8rem}
     .hero-actions{flex-wrap:nowrap;gap:10px;justify-content:stretch}
-    .hero-actions .btn{flex:none;width:calc((100% - 10px) / 2);min-width:0;min-height:52px;padding:0 8px;
+    .hero-actions .btn{flex:none;width:calc((100% - 10px) / 2);min-width:0;min-height:50px;padding:0 8px;
       white-space:nowrap;font-size:.94rem;border-radius:16px}
     .skipped-item{padding:12px 14px;gap:10px}
 
@@ -525,9 +531,10 @@
     .alt .price{font-size:1.2rem;font-variant-numeric:tabular-nums}
     .alt .pick{min-height:48px}
 
-    .chat{border-radius:26px;padding-bottom:16px}
-    .chat-head{padding:16px 16px 0}
-    .chat-form{padding:12px 16px 0;gap:8px}
+    .chat{border-radius:26px;padding-bottom:14px;margin-top:12px}
+    .chat-head{padding:13px 16px 0}
+    .chat-head h3{font-size:1.12rem}
+    .chat-form{padding:10px 16px 0;gap:8px}
     .chat-form input{font-size:16px;padding:0 14px;min-height:52px}
     .chat-form button{padding:0 20px;min-height:52px;white-space:nowrap}
     .chips{padding:12px 16px 0}
@@ -561,8 +568,7 @@
   @media (max-width:380px){
     .appbar .wordmark{font-size:.96rem}
     .when-btn{padding:0 8px}
-    .signout{font-size:.82rem}
-    .hero-plate{width:84px}
+    .hero-plate{width:72px}
     .price-card{gap:10px;padding:9px 12px}
     .price-card .amt{font-size:1.22rem}
     .bottom-nav button{padding:0 11px;gap:6px}
@@ -619,8 +625,6 @@
         <span id="whenBtnLabel">Now</span>
       </button>
       <div class="spacer"></div>
-      <span class="status" id="statusPill" role="status"><span id="statusText">Connecting…</span></span>
-      <button class="signout" id="signOutBtn" type="button">Sign out</button>
     </div>
     <div class="when-panel hidden" id="whenPanel">
       <div class="when-field">
@@ -644,6 +648,7 @@
       <h1 id="greetingTitle">Today&rsquo;s meal</h1>
       <p id="greetingSub">Checking the mess and this week&rsquo;s money…</p>
     </div>
+    <p class="status hidden" id="statusPill" role="status"><span id="statusText">Checking…</span></p>
 
     <article class="hero" id="heroCard" aria-live="polite">
       <div class="hero-main">
@@ -668,10 +673,6 @@
       </div>
     </article>
 
-    <div class="budget" id="budgetStrip" aria-label="Budget"></div>
-    <p class="warn hidden" id="budgetWarn" role="status"></p>
-    <div class="squad-strip hidden" id="squadStrip" aria-label="Who you are eating with"></div>
-
     <section class="chat" aria-labelledby="chatTitle">
       <div class="chat-head">
         <h3 id="chatTitle">Ask about this meal</h3>
@@ -689,6 +690,10 @@
       </div>
       <div class="chat-log" id="chatLog" aria-live="polite"></div>
     </section>
+
+    <div class="budget" id="budgetStrip" aria-label="Budget"></div>
+    <p class="warn hidden" id="budgetWarn" role="status"></p>
+    <div class="squad-strip hidden" id="squadStrip" aria-label="Who you are eating with"></div>
 
     <section class="alts-section" aria-labelledby="altsTitle">
       <h3 id="altsTitle">Other places that fit</h3>
@@ -750,6 +755,10 @@
       <div id="profileBody">
         <section class="card"><p class="lede" style="margin:0">Loading your details…</p></section>
       </div>
+      <section class="account-box" aria-label="Account">
+        <p class="account-who hidden" id="accountWho"></p>
+        <button class="signout" id="signOutBtn" type="button">Sign out</button>
+      </section>
     </div>
   </main>
   <footer id="footNote"></footer>
@@ -775,7 +784,7 @@ const FALLBACK={"live":{"meal":"dinner","at":"2026-12-11T19:46:22.108492","is_ne
 var state = {
   at: null, data: null, week: null, current: null, alternatives: [],
   skippedList: [], exhausted: false, committed: null, source: "connecting", greeted: false,
-  chatHistory: [], chatBusy: false, healthSeq: 0,
+  chatHistory: [], chatBusy: false, decisionSeq: 0,
   page: "home", analysisLoaded: false,
   profile: null, profileBaseline: null, profileDirty: false, menuDirty: false,
   pfChatBusy: false,
@@ -876,8 +885,29 @@ function loadDecision(atISO){
   state.at = atISO || null;
   renderWhenButton();
   resetSkipped(); state.committed = null;
+  var seq = ++state.decisionSeq;
+  /* Honest loading: clear the previous pick so stale or snapshot data is
+     never presented as current while the live decision is fetched. */
+  state.source = "checking";
+  setStatus(false, "Checking\u2026");
+  $("greetingTitle").textContent = "Today\u2019s meal";
+  $("greetingSub").textContent = "Checking the mess and this week\u2019s money\u2026";
   $("heroCard").classList.add("loading");
-  $("heroDish").textContent = "Checking…";
+  $("heroDish").textContent = "Checking\u2026";
+  $("heroShop").textContent = "";
+  $("heroExplain").textContent = "";
+  $("heroPrice").textContent = "\u2014";
+  $("heroMeta").innerHTML = "";
+  $("heroReasons").innerHTML = "";
+  $("heroEyebrow").textContent = state.at
+    ? "Showing " + atLabel(state.at) + " \u2014 not live" : "Pick for this meal";
+  $("heroWhen").textContent = "";
+  $("altsList").innerHTML = "";
+  $("footNote").textContent = "";
+  $("budgetStrip").innerHTML = "";
+  $("budgetStrip").classList.add("hidden");
+  $("budgetWarn").classList.add("hidden");
+  $("squadStrip").classList.add("hidden");
   /* Clear any exhausted-state chrome while the fresh decision loads. */
   $("skippedList").classList.add("hidden");
   $("heroLearned").classList.add("hidden");
@@ -886,41 +916,34 @@ function loadDecision(atISO){
   $("heroShop").classList.remove("hidden");
   var url = API + "/api/today" +
     (state.at ? "?at=" + encodeURIComponent(state.at) : "");
-  fetchJSON(url).then(function(d){
-    state.source = "live"; applyData(d);
-  }).catch(function(){
-    state.source = "snapshot"; applyData(JSON.parse(JSON.stringify(FALLBACK.live)));
-  });
-  fetchJSON(API + "/api/week").then(function(w){ state.week = w; renderLogs(); })
+  /* Fetch the decision directly \u2014 never gated behind a health check \u2014
+     with a generous timeout for cold starts and one retry. The snapshot
+     is only shown after both attempts fail. */
+  function attempt(isRetry){
+    fetchJSON(url, 22000).then(function(d){
+      if (seq !== state.decisionSeq) return;
+      state.source = "live"; applyData(d);
+    }).catch(function(){
+      if (seq !== state.decisionSeq) return;
+      if (!isRetry){
+        setTimeout(function(){ if (seq === state.decisionSeq) attempt(true); }, 800);
+        return;
+      }
+      state.source = "snapshot";
+      applyData(JSON.parse(JSON.stringify(FALLBACK.live)));
+    });
+  }
+  attempt(false);
+  fetchJSON(API + "/api/week", 22000).then(function(w){ state.week = w; renderLogs(); })
     .catch(function(){ if (!state.week){ state.week = FALLBACK.week; renderLogs(); } });
   loadSquad();
-  checkHealth();
 }
 function setStatus(live, text){
   var pill = $("statusPill");
   pill.classList.toggle("live", !!live);
   pill.classList.toggle("snapshot", !live && /snapshot/i.test(text));
+  pill.classList.toggle("hidden", !!live || !text);
   $("statusText").textContent = text;
-}
-function checkHealth(){
-  var seq = ++state.healthSeq;
-  function attempt(isRetry){
-    fetchJSON(API + "/api/health", 8000).then(function(h){
-      if (seq !== state.healthSeq) return;
-      if (h && h.ok){ setStatus(true, ""); return; }
-      retryOrSnapshot(isRetry);
-    }).catch(function(){
-      if (seq !== state.healthSeq) return;
-      retryOrSnapshot(isRetry);
-    });
-  }
-  function retryOrSnapshot(isRetry){
-    /* A cold start can blow the 8s timeout on a healthy backend, so give it
-       one more try after a few seconds before claiming snapshot mode. */
-    if (!isRetry){ setTimeout(function(){ if (seq === state.healthSeq) attempt(true); }, 3000); return; }
-    setStatus(false, "Snapshot — backend unreachable");
-  }
-  attempt(false);
 }
 function applyData(d){
   resetSkipped();
@@ -928,6 +951,10 @@ function applyData(d){
   state.current = d.recommendation;
   state.alternatives = (d.alternatives || []).slice();
   $("heroCard").classList.remove("loading");
+  $("budgetStrip").classList.remove("hidden");
+  if (state.source === "live") setStatus(true, "");
+  else if (state.source === "snapshot")
+    setStatus(false, "Snapshot \u2014 backend unreachable");
   renderAll();
   if (!state.greeted){
     state.greeted = true;
@@ -1685,6 +1712,15 @@ function loadProfile(){
 }
 function renderProfile(p){
   state.profile = p;
+  var who = $("accountWho");
+  if (who){
+    var bits = [p.name, p.email].filter(function(x){ return x && String(x).trim(); });
+    who.innerHTML = bits.length
+      ? "Signed in as <b>" + esc(bits[0]) + "</b>" +
+        (bits[1] ? " \u00b7 " + esc(bits[1]) : "")
+      : "";
+    who.classList.toggle("hidden", bits.length === 0);
+  }
   state.profileBaseline = {
     name: p.name || "",
     weekly_allowance: Number(p.weekly_allowance) || 0,
