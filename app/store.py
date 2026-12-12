@@ -1,8 +1,12 @@
 """MessMind state store.
 
 SQLAlchemy over DATABASE_URL (Postgres on Neon in production) with a
-SQLite file fallback for local dev. Serverless-safe: NullPool for
-Postgres so no connection is held between invocations.
+SQLite file fallback for local dev. Postgres uses a small
+QueuePool: Vercel (iad1) to Neon (ap-southeast-1) round trips are
+~200ms+, so a fresh TLS connection per request (NullPool) cost
+seconds; a warm instance reuses pooled connections instead, with
+pre-ping + recycle so a connection Neon closed while the instance
+froze is detected and replaced, never handed out dead.
 
 State is event-shaped: money comes from meal events (committed vs
 confirmed), skips from skip records, habits are seeded facts the LLM
@@ -11,17 +15,18 @@ snapshot dict — it never touches the database.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
 import os
 import secrets
+import time
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import (Boolean, Column, DateTime, ForeignKey, Integer,
                         String, Text, create_engine, func, text)
 from sqlalchemy.orm import declarative_base, sessionmaker
-from sqlalchemy.pool import NullPool
 
 from . import seed_data
 
@@ -300,7 +305,12 @@ def get_engine():
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
     else:
-        kwargs["poolclass"] = NullPool
+        # Small pool for warm-instance reuse (see module docstring).
+        # pool_pre_ping costs one cheap round trip per checkout but
+        # avoids handing out a connection Neon dropped during a
+        # freeze; recycle bounds connection age the same way.
+        kwargs.update(pool_size=2, max_overflow=2, pool_timeout=10,
+                      pool_pre_ping=True, pool_recycle=280)
     return create_engine(url, **kwargs)
 
 
@@ -318,6 +328,10 @@ def session():
         # /api/health shows the real error), and the next call in
         # this warm instance retries init instead of failing forever
         # with "'NoneType' object is not callable".
+        # New engine (cold start / test DB switch): any catalog
+        # cache belongs to the previous database. Drop it before
+        # sync_catalog refreshes it from this DB.
+        clear_catalog_cache()
         engine = get_engine()
         try:
             Base.metadata.create_all(engine)
@@ -416,42 +430,108 @@ def seed_catalog_hash() -> str:
     return _catalog_hash(seed_data.EATERIES, seed_data.MESS_TIMETABLE)
 
 
+# In-process catalog cache. The catalog is 9 shops / ~103 items /
+# 21 mess cells and changes only when sync_catalog repairs it, but
+# every request used to re-read it — and learning enrichment
+# re-read it once PER EVENT (74 judge-demo events = 148 queries;
+# at Vercel->Neon latency that was a 40s /api/today). Now: one bulk
+# load (3 queries: shops, items, mess) cached for a short TTL;
+# warm requests do zero catalog queries. A direct DB price edit
+# appears within the TTL (sync_catalog/catalog_status always read
+# fresh and refresh the cache, so repairs are immediate).
+# CATALOG_CACHE_TTL_SECS=0 disables caching (tests, debugging).
+CATALOG_CACHE_TTL_SECS = float(
+    os.environ.get("MESSMIND_CATALOG_CACHE_TTL", "60"))
+_catalog_cache: dict | None = None
+
+
+def clear_catalog_cache() -> None:
+    global _catalog_cache
+    _catalog_cache = None
+
+
+def _bundle_from_rows(shop_rows, item_rows, mess_rows) -> dict:
+    """Build active/all catalog views from already-loaded ORM rows.
+    Pure in-memory assembly — no queries."""
+    def items_by_shop(rows):
+        out: dict[str, dict[str, list[dict]]] = {}
+        for it in rows:
+            out.setdefault(it.shop_id, {}).setdefault(it.meal, []).append({
+                "dish_id": it.dish_id, "name": it.name,
+                "price": int(it.price), "veg": bool(it.veg),
+                "fried": bool(it.fried), "heavy": bool(it.heavy),
+                "protein": bool(it.protein)})
+        return out
+
+    def shop_dict(row, items):
+        return {
+            "id": row.id, "name": row.name, "area": row.area,
+            "walk_mins": row.walk_mins, "auto_mins": row.auto_mins,
+            "auto_cost": row.auto_cost, "speed": row.speed,
+            "prep_mins": row.prep_mins,
+            "open": {m: list(v)
+                     for m, v in json.loads(row.open_json).items()},
+            "menu": items.get(row.id, {}),
+        }
+
+    active_items = items_by_shop([i for i in item_rows if i.active])
+    all_items = items_by_shop(item_rows)
+    shops = [shop_dict(r, active_items) for r in shop_rows if r.active]
+    shops_all = [shop_dict(r, all_items) for r in shop_rows]
+    mess: dict[int, dict[str, list[dict]]] = {}
+    for row in mess_rows:
+        if row.active:
+            mess.setdefault(row.weekday, {})[row.meal] = [{
+                "name": row.name, "veg": bool(row.veg),
+                "fried": bool(row.fried), "heavy": bool(row.heavy)}]
+    return {"shops": shops, "shops_all": shops_all, "mess": mess,
+            "version": _catalog_hash(shops, mess)}
+
+
+def _load_catalog_bundle(db) -> dict:
+    """The whole catalog in exactly 3 queries, however big it grows."""
+    shop_rows = (db.query(CatalogShop)
+                 .order_by(CatalogShop.sort_order, CatalogShop.id).all())
+    item_rows = (db.query(CatalogItem)
+                 .order_by(CatalogItem.sort_order,
+                           CatalogItem.dish_id).all())
+    mess_rows = (db.query(MessMenuDefault)
+                 .order_by(MessMenuDefault.weekday).all())
+    return _bundle_from_rows(shop_rows, item_rows, mess_rows)
+
+
+def _catalog_bundle(db, fresh: bool = False) -> dict:
+    """Cached catalog bundle; fresh=True bypasses and refreshes the
+    cache (sync/status must see real DB state, never a TTL copy)."""
+    global _catalog_cache
+    now = time.monotonic()
+    if (not fresh and CATALOG_CACHE_TTL_SECS > 0
+            and _catalog_cache is not None
+            and now < _catalog_cache["expires"]):
+        return _catalog_cache["bundle"]
+    bundle = _load_catalog_bundle(db)
+    if CATALOG_CACHE_TTL_SECS > 0:
+        _catalog_cache = {
+            "bundle": bundle,
+            "expires": now + CATALOG_CACHE_TTL_SECS}
+    else:
+        _catalog_cache = None
+    return bundle
+
+
 def catalog_from_db(db, include_inactive: bool = False) -> list[dict]:
-    """Active catalog shops in seed_data.EATERIES shape and order."""
-    q = db.query(CatalogShop)
-    if not include_inactive:
-        q = q.filter_by(active=True)
-    shops = q.order_by(CatalogShop.sort_order, CatalogShop.id).all()
-    iq = db.query(CatalogItem)
-    if not include_inactive:
-        iq = iq.filter_by(active=True)
-    items: dict[str, dict[str, list[dict]]] = {}
-    for it in iq.order_by(CatalogItem.sort_order,
-                          CatalogItem.dish_id).all():
-        items.setdefault(it.shop_id, {}).setdefault(it.meal, []).append({
-            "dish_id": it.dish_id, "name": it.name, "price": int(it.price),
-            "veg": bool(it.veg), "fried": bool(it.fried),
-            "heavy": bool(it.heavy), "protein": bool(it.protein)})
-    return [{
-        "id": s.id, "name": s.name, "area": s.area,
-        "walk_mins": s.walk_mins, "auto_mins": s.auto_mins,
-        "auto_cost": s.auto_cost, "speed": s.speed,
-        "prep_mins": s.prep_mins,
-        "open": {m: list(v) for m, v in json.loads(s.open_json).items()},
-        "menu": items.get(s.id, {}),
-    } for s in shops]
+    """Active catalog shops in seed_data.EATERIES shape and order.
+    Served from the in-process cache (deep-copied: callers may
+    mutate snapshot dicts and must never corrupt the cache)."""
+    bundle = _catalog_bundle(db)
+    return copy.deepcopy(
+        bundle["shops_all"] if include_inactive else bundle["shops"])
 
 
 def mess_timetable_from_db(db) -> dict:
     """Default mess timetable in seed_data.MESS_TIMETABLE shape:
-    {weekday_int: {meal: [dish]}}."""
-    out: dict[int, dict[str, list[dict]]] = {}
-    for row in (db.query(MessMenuDefault).filter_by(active=True)
-                .order_by(MessMenuDefault.weekday).all()):
-        out.setdefault(row.weekday, {})[row.meal] = [{
-            "name": row.name, "veg": bool(row.veg),
-            "fried": bool(row.fried), "heavy": bool(row.heavy)}]
-    return out
+    {weekday_int: {meal: [dish]}}. Cached like the catalog."""
+    return copy.deepcopy(_catalog_bundle(db)["mess"])
 
 
 def sync_catalog(db, now: datetime | None = None) -> dict:
@@ -468,8 +548,13 @@ def sync_catalog(db, now: datetime | None = None) -> dict:
     now = now or now_ist()
     version = seed_catalog_hash()
     meta = db.query(CatalogSyncMeta).filter_by(id=1).first()
-    db_hash = _catalog_hash(catalog_from_db(db), mess_timetable_from_db(db))
-    if db_hash == version and meta is not None and meta.version == version:
+    # Fresh bulk read (3 queries), never the TTL cache: sync is the
+    # repair path and must see stale rows to fix them. This also
+    # refreshes the cache, so the first request after a cold start
+    # is already warm.
+    bundle = _catalog_bundle(db, fresh=True)
+    if (bundle["version"] == version and meta is not None
+            and meta.version == version):
         return {"changed": False, "version": version,
                 "shops": meta.shop_count, "items": meta.item_count,
                 "mess_cells": meta.mess_count,
@@ -478,9 +563,16 @@ def sync_catalog(db, now: datetime | None = None) -> dict:
     stamp = now.isoformat()
     seed_shop_ids, seed_dish_ids = set(), set()
     item_count = 0
+    # Existing rows bulk-loaded once (3 queries) — the upsert below
+    # must not query per shop/item/cell (that was 133 round trips
+    # on a repair cold start).
+    shop_rows = {r.id: r for r in db.query(CatalogShop).all()}
+    item_rows = {r.dish_id: r for r in db.query(CatalogItem).all()}
+    mess_rows = {(r.weekday, r.meal): r
+                 for r in db.query(MessMenuDefault).all()}
     for order, s in enumerate(seed_data.EATERIES):
         seed_shop_ids.add(s["id"])
-        row = db.query(CatalogShop).filter_by(id=s["id"]).first()
+        row = shop_rows.get(s["id"])
         if row is None:
             row = CatalogShop(id=s["id"])
             db.add(row)
@@ -494,8 +586,7 @@ def sync_catalog(db, now: datetime | None = None) -> dict:
             for i, d in enumerate(dishes):
                 seed_dish_ids.add(d["dish_id"])
                 item_count += 1
-                it = db.query(CatalogItem).filter_by(
-                    dish_id=d["dish_id"]).first()
+                it = item_rows.get(d["dish_id"])
                 if it is None:
                     it = CatalogItem(dish_id=d["dish_id"])
                     db.add(it)
@@ -507,12 +598,12 @@ def sync_catalog(db, now: datetime | None = None) -> dict:
                 it.sort_order, it.active, it.updated_at = i, True, stamp
     db.flush()
     deactivated_shops = deactivated_items = 0
-    for row in db.query(CatalogShop).filter_by(active=True).all():
-        if row.id not in seed_shop_ids:
+    for row in shop_rows.values():
+        if row.active and row.id not in seed_shop_ids:
             row.active, row.updated_at = False, stamp
             deactivated_shops += 1
-    for it in db.query(CatalogItem).filter_by(active=True).all():
-        if it.dish_id not in seed_dish_ids:
+    for it in item_rows.values():
+        if it.active and it.dish_id not in seed_dish_ids:
             it.active, it.updated_at = False, stamp
             deactivated_items += 1
     mess_count = 0
@@ -524,8 +615,7 @@ def sync_catalog(db, now: datetime | None = None) -> dict:
             seed_cells.add((weekday, meal))
             mess_count += 1
             d = dishes[0]
-            row = db.query(MessMenuDefault).filter_by(
-                weekday=weekday, meal=meal).first()
+            row = mess_rows.get((weekday, meal))
             if row is None:
                 row = MessMenuDefault(weekday=weekday, meal=meal)
                 db.add(row)
@@ -534,8 +624,8 @@ def sync_catalog(db, now: datetime | None = None) -> dict:
             row.heavy = bool(d.get("heavy"))
             row.active, row.updated_at = True, stamp
     db.flush()
-    for row in db.query(MessMenuDefault).filter_by(active=True).all():
-        if (row.weekday, row.meal) not in seed_cells:
+    for (weekday, meal), row in mess_rows.items():
+        if row.active and (weekday, meal) not in seed_cells:
             row.active, row.updated_at = False, stamp
     result = {"changed": True, "version": version,
               "shops": len(seed_shop_ids), "items": item_count,
@@ -550,25 +640,28 @@ def sync_catalog(db, now: datetime | None = None) -> dict:
     meta.mess_count, meta.synced_at = mess_count, stamp
     meta.last_result_json = json.dumps(result)
     db.commit()
+    # DB changed under the cache: drop it so the next read reloads
+    # repaired rows (3 queries) instead of serving pre-sync data.
+    clear_catalog_cache()
     return result
 
 
 def catalog_status(db) -> dict:
     """Diagnostic for /api/health?catalog=1: counts, version hash and
-    whether DB rows currently match the verified seed exactly."""
+    whether DB rows currently match the verified seed exactly.
+    Always reads fresh (4 queries) and refreshes the cache — a
+    diagnostic must never report TTL-stale state as prod truth."""
     meta = db.query(CatalogSyncMeta).filter_by(id=1).first()
-    shops = catalog_from_db(db)
-    mess = mess_timetable_from_db(db)
-    db_version = _catalog_hash(shops, mess)
+    bundle = _catalog_bundle(db, fresh=True)
+    shops, mess = bundle["shops"], bundle["mess"]
     return {
         "shops": len(shops),
         "items": sum(len(d) for s in shops for d in s["menu"].values()),
         "mess_cells": sum(len(m) for m in mess.values()),
-        "inactive_shops": db.query(CatalogShop)
-        .filter_by(active=False).count(),
-        "version": db_version,
+        "inactive_shops": len(bundle["shops_all"]) - len(shops),
+        "version": bundle["version"],
         "seed_version": seed_catalog_hash(),
-        "matches_seed": db_version == seed_catalog_hash(),
+        "matches_seed": bundle["version"] == seed_catalog_hash(),
         "last_sync": (json.loads(meta.last_result_json)
                       if meta and meta.last_result_json else None),
         "shop_ids": [s["id"] for s in shops],
@@ -749,10 +842,13 @@ def _week_bounds(user: User, now: datetime):
     return start, days_left
 
 
-def week_numbers(db, user: User, now: datetime):
-    """Confirmed / unconfirmed spend this week, from meal events."""
+def week_numbers(db, user: User, now: datetime, events=None):
+    """Confirmed / unconfirmed spend this week, from meal events.
+    `events` lets a caller that already loaded the user's meal
+    events (build_snapshot) share them instead of re-querying."""
     start, days_left = _week_bounds(user, now)
-    events = db.query(MealEvent).filter_by(user_id=user.id).all()
+    if events is None:
+        events = db.query(MealEvent).filter_by(user_id=user.id).all()
     # Spend from the effective cycle start onward: a future-week pick
     # starts fresh (earlier cycles excluded), while future-dated
     # commits (seeded demo state) still count, as before.
@@ -784,12 +880,16 @@ def live_cap_for(db, friend: User, now: datetime) -> int:
                             habits, weekly_pool=True)["meal_cap"]
 
 
-def squad_member_dict(db, member: SquadMember, now: datetime) -> dict:
+def squad_member_dict(db, member: SquadMember, now: datetime,
+                      friend: User | None = None,
+                      friend_loaded: bool = False) -> dict:
     """API/snapshot shape for one member. Linked members read cap and
     veg flags live from the friend; if the friend account is gone,
-    fall back to the stored values and report linked=False."""
-    friend = (db.query(User).filter_by(id=member.friend_user_id).first()
-              if member.friend_user_id else None)
+    fall back to the stored values and report linked=False.
+    squad_dicts preloads friends in bulk and passes them in."""
+    if not friend_loaded:
+        friend = (db.query(User).filter_by(id=member.friend_user_id).first()
+                  if member.friend_user_id else None)
     if friend:
         return {"id": member.id, "name": member.name,
                 "username": friend.username,
@@ -807,14 +907,24 @@ def squad_member_dict(db, member: SquadMember, now: datetime) -> dict:
 
 
 def squad_dicts(db, user_id: str, now: datetime) -> list[dict]:
-    return [squad_member_dict(db, m, now)
-            for m in db.query(SquadMember).filter_by(user_id=user_id)
-            .order_by(SquadMember.id).all()]
+    members = (db.query(SquadMember).filter_by(user_id=user_id)
+               .order_by(SquadMember.id).all())
+    friend_ids = [m.friend_user_id for m in members if m.friend_user_id]
+    friends = {}
+    if friend_ids:
+        friends = {u.id: u for u in db.query(User)
+                   .filter(User.id.in_(friend_ids)).all()}
+    return [squad_member_dict(db, m, now,
+                              friend=friends.get(m.friend_user_id),
+                              friend_loaded=True)
+            for m in members]
 
 
-def recent_history(db, user: User, now: datetime, days: int = 7):
+def recent_history(db, user: User, now: datetime, days: int = 7,
+                   events=None):
     cutoff = (now - timedelta(days=days)).date()
-    events = db.query(MealEvent).filter_by(user_id=user.id).all()
+    if events is None:
+        events = db.query(MealEvent).filter_by(user_id=user.id).all()
     out = []
     for e in events:
         d = datetime.fromisoformat(e.ts).date()
@@ -863,7 +973,9 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
             "weekly_pool": False,
         }
 
-    wn = week_numbers(db, user, now)
+    # One meal-events load serves week numbers and recent history.
+    meal_events = db.query(MealEvent).filter_by(user_id=user.id).all()
+    wn = week_numbers(db, user, now, events=meal_events)
     from .engine import resolve_meal
     meal, _ = resolve_meal(now)
     # Live decisions read the DB catalog/mess defaults (synced from
@@ -905,7 +1017,7 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
         "week": {"weekly_allowance": user.weekly_allowance,
                  "confirmed_spent": wn["confirmed_spent"],
                  "unconfirmed": wn["unconfirmed"], "days_left": wn["days_left"]},
-        "history": recent_history(db, user, now),
+        "history": recent_history(db, user, now, events=meal_events),
         "mess": {"available": bool(mess_dishes), "dishes": mess_dishes},
         # Linked friends contribute their live cap + current flags;
         # empty squad -> engine caps at the user's own meal cap.
@@ -939,9 +1051,11 @@ def shop_by_id(shop_id: str | None, db=None) -> dict | None:
     included, so history enrichment still resolves closed outlets);
     without one, seed constants (scenario/benchmark helpers only)."""
     if db is not None:
-        for shop in catalog_from_db(db, include_inactive=True):
+        # Cached bundle lookup: zero queries warm, and no deepcopy
+        # of the whole catalog for one shop.
+        for shop in _catalog_bundle(db)["shops_all"]:
             if shop["id"] == shop_id:
-                return shop
+                return copy.deepcopy(shop)
         return None
     for shop in seed_data.EATERIES:
         if shop["id"] == shop_id:
@@ -1001,13 +1115,18 @@ def learning_event_dicts(db, user_id: str) -> list[dict]:
     first, with shop_name enriched from the catalog for notes."""
     rows = (db.query(LearningEvent).filter_by(user_id=user_id)
             .order_by(LearningEvent.id).all())
+    # Shop names from the cached catalog bundle, resolved once.
+    # This used to call shop_by_id per event, and shop_by_id
+    # reloaded the entire catalog (2 queries) per call: 74 demo
+    # events = 148 round trips inside every snapshot.
+    names = {shop["id"]: shop["name"]
+             for shop in _catalog_bundle(db)["shops_all"]}
     out = []
     for e in rows:
-        shop = shop_by_id(e.shop_id, db)
         out.append({
             "ts": e.ts, "weekday": e.weekday, "meal": e.meal,
             "kind": e.kind, "intent": e.intent, "shop_id": e.shop_id,
-            "shop_name": shop["name"] if shop else e.shop_id,
+            "shop_name": names.get(e.shop_id, e.shop_id),
             "dish_name": e.dish_name, "cost": e.cost,
             "travel_mins": e.travel_mins,
             "heavy": bool(e.heavy), "veg": bool(e.veg),

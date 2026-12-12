@@ -116,8 +116,12 @@ def test_db_price_change_flows_into_snapshot_and_candidates():
             dish_id="cus_meals").first()
         item.price = 41
         db.commit()
-        # No resync: live snapshot + engine candidate pool (what the
-        # AI ranker sees) must price from the DB row.
+        # Catalog reads are cached in-process for a short TTL
+        # (60s default, see store.CATALOG_CACHE_TTL_SECS): a direct
+        # DB edit appears within the TTL, or immediately after a
+        # cache clear / sync. Clear it to prove the snapshot prices
+        # from the DB row, not seed constants.
+        store.clear_catalog_cache()
         snap = store.build_snapshot(db, user, datetime(2026, 12, 16, 13, 0))
         shop = next(s for s in snap["catalog"]
                     if s["id"] == "cusat_restaurant")

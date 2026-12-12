@@ -159,7 +159,16 @@ and the 21 Sagar mess-default cells into DB tables
 engine guardrails, LLM ranker candidates, chat context, commits,
 skip narration, judge-demo seeding, profile mess menu — all read
 those DB rows at request time, so the real AI works on database
-data and a DB price change flows into the next decision.
+data. Catalog reads are bulk-loaded (3 queries: shops, items, mess
+cells) and cached in-process for 60s
+(`MESSMIND_CATALOG_CACHE_TTL`, 0 disables): warm requests do zero
+catalog queries, and a direct DB price edit appears within the TTL
+(or immediately after a sync, which always reads fresh and repairs).
+This cache exists because per-event catalog reloads once made
+`/api/today` take 41s over Vercel→Neon latency; query-count
+regression tests live in `tests/test_performance.py`. Postgres
+connections are pooled per warm instance (pre-ping + recycle) for
+the same reason.
 
 Sync rules: hash-gated (active DB rows hashing to the seed hash =
 no writes, cheap cold start); stale prices/names/tags/hours/walk
