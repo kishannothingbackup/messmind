@@ -16,6 +16,13 @@ Money maths, the part that must never be wrong:
   safe_today  = money_left // days_left          (floor, min 0)
   meal_cap    = max(0, safe_today - later_meal_reserve)
   landed_cost = dish price + auto fare (only when walking takes >12 min)
+
+Learn & Adapt (snapshot["learned"], mined in app/learning.py) adjusts
+scores only, after every hard rule has already filtered the options:
+budget cap, cooldown block, veg/no-fried vetoes and group cap are
+never overridden. Total learned adjustment per option is capped at
++/-15 points. With no learned patterns the decision is identical to
+the pre-learning engine, including mess winning ties at score 100.
 """
 from __future__ import annotations
 
@@ -137,6 +144,73 @@ def _dish_blocked_by_vetoes(dish: dict, user: dict, squad: list, blind: dict | N
     return None
 
 
+LEARNED_CAP = 15.0          # total learned adjustment per option, +/- 
+LEARNED_NOTE_MIN = 4.0      # contribution needed to surface a note
+
+
+def _learned_by_kind(learned, weekday: int, meal: str) -> dict:
+    """Strongest matching pattern per kind for this weekday+meal.
+    A pattern matches when its weekday/meal are unset or equal; ties
+    in strength go to the more specific bucket."""
+    best: dict[str, dict] = {}
+    for p in learned or []:
+        if p.get("weekday") is not None and p["weekday"] != weekday:
+            continue
+        if p.get("meal") is not None and p["meal"] != meal:
+            continue
+        kind = p.get("kind")
+        specificity = (p.get("weekday") is not None) + (p.get("meal") is not None)
+        cur = best.get(kind)
+        if cur is None or (p.get("strength", 0), specificity) > \
+                (cur.get("strength", 0), cur["_specificity"]):
+            best[kind] = {**p, "_specificity": specificity}
+    return best
+
+
+def _learned_adjustment(patterns: dict, *, is_mess: bool, shop_id: str,
+                        landed_cost: int, travel_mins: int, heavy: bool,
+                        eff_cap: int, affinity: dict | None = None):
+    """(total_points, [(points, note), ...]) for one option.
+
+    Bounded per signal, then clamped to +/-LEARNED_CAP overall.
+    veg_preference / heavy_preference / dinner_out_habit carry no
+    score adjustment by design: veg is a veto the user sets
+    explicitly, heavy preference must not fight the cooldown, and
+    dinner-out acts through the reserve instead."""
+    parts: list[tuple[float, str]] = []
+
+    def add(points: float, pattern):
+        if pattern is not None and points:
+            parts.append((round(points, 2), pattern.get("note", "")))
+
+    fast = patterns.get("prefers_fast")
+    if fast:
+        add(min(12.0, fast["strength"] * max(0, 15 - travel_mins) * 0.8), fast)
+    cheap = patterns.get("prefers_cheap")
+    if cheap and not is_mess:
+        add(cheap["strength"] * max(0.0, 1 - landed_cost / max(eff_cap, 1)) * 10,
+            cheap)
+    # shop_affinity is per-shop, so the caller passes the pattern for
+    # this option's shop (if any) rather than a strongest-per-kind one.
+    if affinity:
+        add(min(8.0, 2 * affinity.get("evidence", 0)), affinity)
+    if is_mess:
+        avoids = patterns.get("avoids_mess")
+        if avoids:
+            add(-25 * avoids["strength"], avoids)
+    else:
+        prefers_mess = patterns.get("prefers_mess")
+        if prefers_mess:
+            add(-10 * prefers_mess["strength"], prefers_mess)
+    if heavy:
+        aversion = patterns.get("heavy_aversion")
+        if aversion:
+            add(-12 * aversion["strength"], aversion)
+
+    total = max(-LEARNED_CAP, min(LEARNED_CAP, sum(p for p, _ in parts)))
+    return round(total, 2), parts
+
+
 def decide(snapshot: dict) -> dict:
     """Run all 11 rules over a snapshot. Returns the full decision + trace."""
     now = _parse_dt(snapshot.get("now")) or datetime.now()
@@ -150,6 +224,7 @@ def decide(snapshot: dict) -> dict:
     pings = snapshot.get("pings") or {}
     habits = snapshot.get("habits") or {}
     skips = snapshot.get("skips") or {}
+    learned = snapshot.get("learned") or []
     eating_mins = user.get("eating_mins", DEFAULT_EATING_MINS)
     next_class = _parse_dt(user.get("next_class_at"))
 
@@ -267,6 +342,15 @@ def decide(snapshot: dict) -> dict:
         return False, False, -late, "walk", shop["walk_mins"], 0, \
             f"returns {late} mins late for class"
 
+    # --- Learn & Adapt: strongest matching pattern per signal -----------
+    learned_patterns = _learned_by_kind(learned, now.weekday(), meal)
+    affinity_by_shop = {p["shop_id"]: p for p in learned
+                        if p.get("kind") == "shop_affinity" and p.get("shop_id")}
+    if learned_patterns or affinity_by_shop:
+        kinds = sorted(set(learned_patterns) | {"shop_affinity"}
+                       if affinity_by_shop else set(learned_patterns))
+        trace.append("Learned patterns in play: " + ", ".join(kinds) + ".")
+
     # --- Rule 2: mess parity ----------------------------------------------
     mess_dishes = mess.get("dishes") or []
     mess_available = bool(mess.get("available")) and bool(mess_dishes)
@@ -292,6 +376,12 @@ def decide(snapshot: dict) -> dict:
                 "score": 100.0, "tight": False, "unverified": False,
                 "reasons": ["Rs.0 extra — mess is serving now"],
             }
+            adj, parts = _learned_adjustment(
+                learned_patterns, is_mess=True, shop_id="mess",
+                landed_cost=0, travel_mins=2,
+                heavy=bool(passing[0].get("heavy")), eff_cap=eff_cap)
+            mess_option["score"] = max(0.0, min(100.0, round(100.0 + adj, 1)))
+            mess_option["_learned_parts"] = parts
     if mess_option is None and mess_available:
         trace.append("Mess is serving but every dish is vetoed or in cooldown.")
     elif not mess_available:
@@ -358,7 +448,14 @@ def decide(snapshot: dict) -> dict:
                 score += 5
             if user.get("high_protein") and dish.get("protein"):
                 score += 5
-            score = max(0.0, min(100.0, round(score, 1)))
+            # Learned adjustment last, after every hard rule above has
+            # already had its say — it can only reorder survivors.
+            adj, learned_parts = _learned_adjustment(
+                learned_patterns, is_mess=False, shop_id=shop_id,
+                landed_cost=landed, travel_mins=travel_mins,
+                heavy=bool(dish.get("heavy")), eff_cap=eff_cap,
+                affinity=affinity_by_shop.get(shop_id))
+            score = max(0.0, min(100.0, round(score + adj, 1)))
             reasons = [f"Rs.{landed}/head ({travel_mode})"]
             if travel_mode == "auto":
                 reasons.append(f"auto saves {shop['walk_mins'] - travel_mins} mins")
@@ -379,15 +476,21 @@ def decide(snapshot: dict) -> dict:
                 "landed_cost": landed, "travel_mins": travel_mins,
                 "travel_mode": travel_mode, "score": score,
                 "tight": tight, "unverified": not verified,
-                "reasons": reasons,
+                "reasons": reasons, "_learned_parts": learned_parts,
             })
 
     candidates.sort(key=lambda c: (-c["score"], c["landed_cost"]))
 
     # --- Assemble -----------------------------------------------------------
+    # Mess starts at 100 and candidate scores are capped at 100, so
+    # without learned patterns mess always wins (ties included) —
+    # exactly the old behaviour. Only a learned avoids_mess penalty
+    # can pull mess below a strong outside option, which is the point:
+    # a user who always skips the mess stops being forced into it.
     recommendation = None
     alternatives: list[dict] = []
-    if mess_option is not None:
+    if mess_option is not None and (
+            not candidates or mess_option["score"] >= candidates[0]["score"]):
         cheapest_out = min((c["landed_cost"] for c in candidates), default=None)
         if cheapest_out is not None:
             mess_option["reasons"].append(f"Saves Rs.{cheapest_out}/head vs the cheapest outside option")
@@ -397,9 +500,26 @@ def decide(snapshot: dict) -> dict:
     elif candidates:
         recommendation = candidates[0]
         alternatives = candidates[1:]
+        if mess_option is not None:
+            alternatives = alternatives + [mess_option]
+            trace.append(
+                f"Outside pick beats the mess this time (mess score "
+                f"{mess_option['score']} after learned adjustment) — "
+                "the mess is still listed as an alternative.")
         trace.append(f"Top outside pick: {recommendation['shop_name']} — {recommendation['dish']}.")
     else:
         trace.append("Nothing fits every rule — mess is out and every outside option is blocked.")
+
+    # Surface why learning mattered, but only when it actually moved
+    # the winner: a positive contribution of >= LEARNED_NOTE_MIN.
+    learned_notes: list[str] = []
+    if recommendation is not None:
+        for points, note in recommendation.get("_learned_parts", []):
+            if points >= LEARNED_NOTE_MIN and note and note not in learned_notes:
+                learned_notes.append(note)
+        recommendation["reasons"].extend(learned_notes)
+    for option in ([recommendation] if recommendation else []) + alternatives:
+        option.pop("_learned_parts", None)
 
     return {
         "meal": meal,
@@ -422,6 +542,7 @@ def decide(snapshot: dict) -> dict:
         "cooldown": {"active": cooldown_active, "heavy_in_4_days": heavy_count},
         "recommendation": recommendation,
         "alternatives": alternatives,
+        "learned_notes": learned_notes,
         "blocked": blocked,
         "muted": muted_list,
         "trace": trace,

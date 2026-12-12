@@ -131,6 +131,9 @@
   .hero h2{font-weight:900;font-size:clamp(1.95rem,3.8vw,2.95rem);line-height:1.07;letter-spacing:-.015em;margin:0 0 8px}
   .hero .shop{font-size:1.05rem;font-weight:900;color:var(--orange);margin:0 0 8px}
   .hero .explain{color:var(--choco-muted);font-size:.92rem;line-height:1.45;margin:0 0 12px;max-width:36rem;font-weight:600}
+  .hero .learned{color:var(--butter);font-size:.86rem;line-height:1.5;margin:-4px 0 14px;max-width:36rem;font-weight:800}
+  .hero .learned::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;
+    background:var(--mint);margin-right:8px;box-shadow:inset 0 -2px 0 rgba(0,0,0,.2)}
   .reasons{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
   .reasons span{background:rgba(255,243,226,.13);box-shadow:inset 0 1px 0 rgba(255,255,255,.22);
     border-radius:999px;padding:7px 14px;font-size:.84rem;font-weight:800}
@@ -402,6 +405,30 @@
     .menu-cell span{display:block;font-size:.74rem;font-weight:900;letter-spacing:.06em;
       text-transform:uppercase;color:var(--muted);margin:0 0 5px 6px}
   }
+
+  /* ---------- Learned patterns ---------- */
+  .learned-rows{display:flex;flex-direction:column;gap:10px;margin-top:4px}
+  .learned-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+    background:var(--surface2);border-radius:24px;padding:13px 18px}
+  .learned-row .scope{background:var(--mint-soft);color:var(--ink);border-radius:999px;
+    padding:6px 13px;font-size:.8rem;font-weight:900;white-space:nowrap;box-shadow:var(--clay-sm)}
+  .learned-row .note{flex:1 1 200px;min-width:0;font-weight:700;line-height:1.5}
+  .learned-row .evidence{background:var(--tint2);color:var(--ink);border-radius:999px;
+    padding:6px 13px;font-size:.8rem;font-weight:900;white-space:nowrap;box-shadow:var(--clay-sm)}
+  .memory-report{background:var(--tint3);border-radius:26px;padding:18px 22px;margin-top:14px;box-shadow:var(--clay-sm)}
+  .memory-report .quote{font-size:1.02rem;font-weight:700;line-height:1.65;margin:0}
+  .memory-report .quote::before{content:"\201C";color:var(--mint);font-weight:900}
+  .memory-report .quote::after{content:"\201D";color:var(--mint);font-weight:900}
+  .memory-report .when{color:var(--muted);font-size:.84rem;font-weight:800;margin:10px 0 0}
+  .learned-empty{color:var(--muted);line-height:1.65;font-weight:600;margin:0}
+  .learned-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:18px}
+  .btn-demo{background:var(--butter);color:#4a2c05;min-height:52px;padding:0 24px;box-shadow:var(--btn-clay)}
+  .btn-reset{background:transparent;border:2px solid var(--line);color:var(--danger);
+    min-height:52px;padding:0 24px}
+  .btn-reset:hover{border-color:var(--danger)}
+  .btn-reset.confirming{background:var(--danger);border-color:var(--danger);color:#fff7ec;box-shadow:var(--btn-clay)}
+  .btn-demo:disabled,.btn-reset:disabled{opacity:.55;cursor:wait}
+  @media (max-width:700px){ .learned-actions .btn{flex:1 1 100%} }
   footer{max-width:1180px;margin:0 auto;padding:0 24px 150px;color:var(--muted);font-size:.89rem;line-height:1.6;font-weight:600}
   .loading{opacity:.55;pointer-events:none}
 </style>
@@ -474,6 +501,7 @@
         <h2 id="heroDish">Asking the engine…</h2>
         <p class="shop" id="heroShop"></p>
         <p class="explain" id="heroExplain"></p>
+        <p class="learned hidden" id="heroLearned"></p>
         <div class="reasons" id="heroReasons"></div>
         <div class="skipped-list hidden" id="skippedList"></div>
         <div class="hero-actions" id="heroActions">
@@ -554,6 +582,9 @@
         </div>
         <div class="pf-log" id="pfChatLog" aria-live="polite"></div>
       </section>
+      <div id="learnedBody">
+        <section class="card"><p class="lede" style="margin:0">Loading what MessMind has learned…</p></section>
+      </div>
       <div id="profileBody">
         <section class="card"><p class="lede" style="margin:0">Loading your profile…</p></section>
       </div>
@@ -585,7 +616,9 @@ var state = {
   chatHistory: [], chatBusy: false, healthSeq: 0,
   page: "home", analysisLoaded: false,
   profile: null, profileBaseline: null, profileDirty: false, menuDirty: false,
-  pfChatBusy: false
+  pfChatBusy: false,
+  pendingEvents: {}, learnedLoaded: false, learnedSeq: 0, learnedBusy: false,
+  resetArmed: false, resetTimer: null
 };
 
 function $(id){ return document.getElementById(id); }
@@ -678,6 +711,7 @@ function loadScenario(name){
   $("heroDish").textContent = "Asking the engine…";
   /* Clear any exhausted-state chrome while the fresh decision loads. */
   $("skippedList").classList.add("hidden");
+  $("heroLearned").classList.add("hidden");
   $("heroActions").classList.remove("hidden");
   $("priceCard").classList.remove("hidden");
   $("heroShop").classList.remove("hidden");
@@ -762,6 +796,7 @@ function renderHero(flash){
     $("heroExplain").textContent = "You\u2019ve skipped everything that fits right now. " +
       "Pick from the ones you skipped:";
     $("heroExplain").classList.remove("hidden");
+    $("heroLearned").classList.add("hidden");
     $("heroReasons").innerHTML = "";
     $("heroReasons").classList.add("hidden");
     $("heroActions").classList.add("hidden");
@@ -801,6 +836,15 @@ function renderHero(flash){
     : altExplain(c, d.budget ? d.budget.meal_cap : null);
   $("heroExplain").textContent = explain;
   $("heroExplain").classList.toggle("hidden", !explain);
+  /* Learned notes describe why learning shaped the backend's pick, so they
+     follow the same rule as the explanation: only while that pick is shown. */
+  var notes = (d.recommendation && keyOf(c) === keyOf(d.recommendation) &&
+      Array.isArray(d.learned_notes))
+    ? d.learned_notes.filter(function(n){ return typeof n === "string" && n.trim(); })
+    : [];
+  $("heroLearned").textContent = notes.length
+    ? "Learned: " + notes.map(function(n){ return clean(n.trim()); }).join(" · ") : "";
+  $("heroLearned").classList.toggle("hidden", notes.length === 0);
   var chips = heroChips(c.reasons);
   $("heroReasons").innerHTML = chips.map(function(r){
     return "<span>" + esc(clean(r)) + "</span>"; }).join("");
@@ -1007,7 +1051,7 @@ function handleChat(raw){
       state.chatHistory = state.chatHistory.slice(-12);
       if (res.decision && res.decision.recommendation){
         resetSkipped(); state.committed = null; state.source = "live";
-        applyData(Object.assign({}, state.data, res.decision));
+        applyDecision(res.decision);
         renderHero(true);
       }
     }).catch(function(err){
@@ -1018,9 +1062,49 @@ function handleChat(raw){
   }
   attempt(false);
 }
+/* Merge a chat decision over the current one. learned_notes only ever
+   describes the decision it arrived with, so clear it when the new
+   decision does not carry its own. */
+function applyDecision(decision){
+  var merged = Object.assign({}, state.data, decision);
+  if (!("learned_notes" in decision)) merged.learned_notes = [];
+  applyData(merged);
+}
+/* Record a commit/skip in the backend history so learning has real events
+   to work from. Fire-and-forget with the chat retry-once rule (timeout or
+   502): the local UI never waits on it, a failure never breaks the flow,
+   and the pending key stops a double-tap sending the same event twice. */
+function recordEvent(path, body, dedupeKey){
+  if (state.pendingEvents[dedupeKey]) return;
+  state.pendingEvents[dedupeKey] = true;
+  function attempt(isRetry){
+    apiSend("POST", path, body).then(function(){
+      delete state.pendingEvents[dedupeKey];
+    }).catch(function(err){
+      var retryable = err && (err.message === "timeout" || err.status === 502);
+      if (retryable && !isRetry){ attempt(true); return; }
+      delete state.pendingEvents[dedupeKey];
+    });
+  }
+  attempt(false);
+}
+function recordCommit(c){
+  var body = {shop_id: c.type === "mess" ? "mess" : c.shop_id};
+  var dishId = c.dish_id ||
+    (state.data && state.data.recommendation &&
+     keyOf(c) === keyOf(state.data.recommendation)
+       ? state.data.recommendation.dish_id : null);
+  if (dishId) body.dish_id = dishId;
+  recordEvent("/api/commit", body, "commit|" + keyOf(c));
+}
+function recordSkip(c){
+  recordEvent("/api/skip",
+    {shop_id: c.type === "mess" ? "mess" : c.shop_id}, "skip|" + keyOf(c));
+}
 function skipCurrent(){
   var cur = state.current, d = state.data;
   if (!cur || state.exhausted) return;
+  recordSkip(cur);
   if (!isSkipped(cur)) state.skippedList.push(cur);
   if (state.alternatives.length){
     var next = state.alternatives[0];
@@ -1061,6 +1145,9 @@ function showPage(name, skipLoad){
   window.scrollTo(0, 0);
   if (skipLoad) return;
   if (name === "analysis") loadAnalysis();
+  /* The learned section lives outside the editable form, so refresh it on
+     every Profile open even when there are unsaved edits to protect. */
+  if (name === "profile") loadLearned();
   /* Refresh Profile on open, unless there are unsaved edits to protect. */
   if (name === "profile" && !state.profileDirty && !state.menuDirty) loadProfile();
 }
@@ -1071,11 +1158,11 @@ function apiSend(method, path, body){
       if (ctl) ctl.abort();
       reject(new Error("timeout"));
     }, 30000);
-    var opts = {
-      method: method,
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(body)
-    };
+    var opts = {method: method, headers: {}};
+    if (body !== undefined){
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
     if (ctl) opts.signal = ctl.signal;
     fetch(API + path, opts).then(function(r){
       if (!r.ok){ var e = new Error("http " + r.status); e.status = r.status; throw e; }
@@ -1433,7 +1520,7 @@ function handleProfileChat(raw){
       state.chatHistory = state.chatHistory.slice(-12);
       if (res.decision && res.decision.recommendation){
         resetSkipped(); state.committed = null; state.source = "live";
-        applyData(Object.assign({}, state.data, res.decision));
+        applyDecision(res.decision);
         renderHero(true);
       } else {
         loadScenario(state.scenario);
@@ -1441,6 +1528,7 @@ function handleProfileChat(raw){
       /* Reload the form + menu so whatever changed is visible right here. */
       state.profileDirty = false; state.menuDirty = false;
       loadProfile();
+      loadLearned();
     }).catch(function(err){
       var retryable = err && (err.message === "timeout" || err.status === 502);
       if (retryable && !isRetry){ attempt(true); return; }
@@ -1448,6 +1536,129 @@ function handleProfileChat(raw){
     });
   }
   attempt(false);
+}
+
+/* ---------------- learned patterns ---------------- */
+function loadLearned(){
+  var seq = ++state.learnedSeq;
+  fetchJSON(API + "/api/profile/learned").then(function(d){
+    if (seq !== state.learnedSeq) return;
+    state.learnedLoaded = true;
+    renderLearned(d || {});
+  }).catch(function(){
+    if (seq !== state.learnedSeq) return;
+    if (state.learnedLoaded) return; /* keep the last good view */
+    $("learnedBody").innerHTML =
+      "<section class=\"card\"><h3>What MessMind has learned</h3>" +
+      "<p class=\"lede\">Couldn&rsquo;t load this just now — the MessMind backend didn&rsquo;t answer, " +
+      "so there is nothing honest to show yet.</p>" +
+      "<button class=\"retry-btn\" type=\"button\" id=\"learnedRetry\">Try again</button></section>";
+  });
+}
+function evidenceLabel(evidence){
+  if (evidence == null || evidence === "") return "";
+  if (typeof evidence === "number" || /^\d+$/.test(String(evidence).trim())){
+    var n = Number(evidence);
+    return n + (n === 1 ? " observation" : " observations");
+  }
+  return clean(evidence);
+}
+function renderLearned(d){
+  disarmReset();
+  var patterns = Array.isArray(d.patterns) ? d.patterns : [];
+  var html = "<section class=\"card\" aria-labelledby=\"learnedTitle\">" +
+    "<h3 id=\"learnedTitle\">What MessMind has learned</h3>" +
+    "<p class=\"lede\">Patterns picked up from your commits, skips and chat requests — " +
+    "these shape the pick on Home." +
+    (d.event_count != null
+      ? " Based on " + esc(d.event_count) + " recorded " +
+        (Number(d.event_count) === 1 ? "event" : "events") + " so far."
+      : "") + "</p>";
+  if (patterns.length){
+    html += "<div class=\"learned-rows\">" + patterns.map(function(p){
+      var evidence = evidenceLabel(p.evidence);
+      return "<div class=\"learned-row\">" +
+        (p.scope_label ? "<span class=\"scope\">" + esc(clean(p.scope_label)) + "</span>" : "") +
+        "<span class=\"note\">" + esc(clean(p.note || "")) + "</span>" +
+        (evidence ? "<span class=\"evidence\">" + esc(evidence) + "</span>" : "") +
+        "</div>";
+    }).join("") + "</div>";
+  } else {
+    html += "<p class=\"learned-empty\">Nothing learned yet — commit picks, skip what you " +
+      "don&rsquo;t like, and tell the chat what you need; patterns show up here.</p>";
+  }
+  if (d.memory_report){
+    html += "<div class=\"memory-report\"><p class=\"quote\">" + esc(clean(d.memory_report)) + "</p>" +
+      (d.memory_updated_at
+        ? "<p class=\"when\">Memory report · updated " + esc(fmtDateTime(d.memory_updated_at)) + "</p>"
+        : "<p class=\"when\">Memory report</p>") + "</div>";
+  }
+  html += "<div class=\"learned-actions\">" +
+    "<button class=\"btn btn-demo\" id=\"learnedSeed\" type=\"button\">" +
+      "Simulate 3 weeks of Wednesdays (demo)</button>" +
+    "<button class=\"btn btn-reset\" id=\"learnedReset\" type=\"button\">Reset learning</button>" +
+    "<span class=\"save-msg\" id=\"learnedMsg\" role=\"status\"></span></div></section>";
+  $("learnedBody").innerHTML = html;
+}
+function setLearnedBusy(busy){
+  state.learnedBusy = busy;
+  ["learnedSeed", "learnedReset"].forEach(function(id){
+    var b = $(id);
+    if (b) b.disabled = busy;
+  });
+}
+function disarmReset(){
+  state.resetArmed = false;
+  if (state.resetTimer){ clearTimeout(state.resetTimer); state.resetTimer = null; }
+  var b = $("learnedReset");
+  if (b){ b.textContent = "Reset learning"; b.classList.remove("confirming"); }
+}
+function seedLearned(){
+  if (state.learnedBusy) return;
+  disarmReset();
+  setLearnedBusy(true);
+  setSaveMsg("learnedMsg", "Simulating three Wednesdays…", false);
+  apiSend("POST", "/api/profile/learned/demo-seed", {}).then(function(){
+    setLearnedBusy(false);
+    loadLearned();
+    loadScenario(state.scenario);
+  }).catch(function(){
+    setLearnedBusy(false);
+    setSaveMsg("learnedMsg",
+      "Couldn&rsquo;t run the simulation — the backend didn&rsquo;t answer. Try again.", true);
+  });
+}
+function resetLearned(){
+  if (state.learnedBusy) return;
+  /* In-page confirm: first tap arms the button, second tap within a few
+     seconds actually resets. */
+  if (!state.resetArmed){
+    state.resetArmed = true;
+    var b = $("learnedReset");
+    if (b){
+      b.textContent = "Tap again to confirm reset";
+      b.classList.add("confirming");
+    }
+    setSaveMsg("learnedMsg",
+      "This clears every learned pattern and the memory report.", false);
+    state.resetTimer = setTimeout(function(){
+      disarmReset();
+      setSaveMsg("learnedMsg", "", false);
+    }, 5000);
+    return;
+  }
+  disarmReset();
+  setLearnedBusy(true);
+  setSaveMsg("learnedMsg", "Resetting…", false);
+  apiSend("DELETE", "/api/profile/learned").then(function(){
+    setLearnedBusy(false);
+    loadLearned();
+    loadScenario(state.scenario);
+  }).catch(function(){
+    setLearnedBusy(false);
+    setSaveMsg("learnedMsg",
+      "Couldn&rsquo;t reset learning — the backend didn&rsquo;t answer. Try again.", true);
+  });
 }
 
 /* ---------------- wiring ---------------- */
@@ -1475,6 +1686,11 @@ document.querySelectorAll(".bottom-nav button").forEach(function(b){
 });
 $("analysisBody").addEventListener("click", function(e){
   if (e.target.id === "anRetry") loadAnalysis();
+});
+$("learnedBody").addEventListener("click", function(e){
+  if (e.target.id === "learnedRetry"){ loadLearned(); return; }
+  if (e.target.id === "learnedSeed"){ seedLearned(); return; }
+  if (e.target.id === "learnedReset"){ resetLearned(); return; }
 });
 $("profileBody").addEventListener("click", function(e){
   if (e.target.id === "pfRetry"){ loadProfile(); return; }
@@ -1513,7 +1729,10 @@ document.querySelectorAll(".segments button").forEach(function(b){
 $("skipBtn").addEventListener("click", function(){ if (state.data) skipCurrent(); });
 $("commitBtn").addEventListener("click", function(){
   if (!state.current) return;
+  /* Already committed this pick — a double-tap must not record it twice. */
+  if (state.committed && keyOf(state.committed) === keyOf(state.current)) return;
   state.committed = state.current;
+  recordCommit(state.current);
   renderHero(false); renderBudget();
   aiSay("Committed: " + state.current.dish + " at " + state.current.shop_name + " for " +
     inr(state.current.landed_cost) + " a head. Counted against this week\u2019s money above; if plans change, tell me and I will re-pick.");

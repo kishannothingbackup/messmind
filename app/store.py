@@ -130,6 +130,42 @@ class DecisionLog(Base):
     decision_json = Column(Text)
 
 
+class LearningEvent(Base):
+    """One meaningful thing the user did, for Learn & Adapt mining.
+
+    kind: commit | skip | checkin | chat. intent is set for chat
+    (the executed intent) and checkin (the outcome). travel_mins is
+    the shop's walk time (mess = 2); heavy/veg are the dish's tags
+    where a dish is known. Written best-effort: logging must never
+    break the request that produced the event."""
+    __tablename__ = "learning_events"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(String, ForeignKey("users.id"))
+    ts = Column(String)                            # ISO datetime (IST)
+    weekday = Column(Integer)                      # 0=Monday
+    meal = Column(String)                          # breakfast | lunch | dinner
+    kind = Column(String)
+    intent = Column(String, nullable=True)
+    shop_id = Column(String, nullable=True)
+    dish_name = Column(String, nullable=True)
+    cost = Column(Integer, nullable=True)
+    travel_mins = Column(Integer, nullable=True)
+    heavy = Column(Boolean, default=False)
+    veg = Column(Boolean, default=False)
+
+
+class UserMemory(Base):
+    """LLM-written memory report, derived only from mined patterns and
+    recent events. One row per user; refreshed lazily, never fabricated
+    when the model is down (the old row stands)."""
+    __tablename__ = "user_memory"
+    user_id = Column(String, ForeignKey("users.id"), primary_key=True)
+    report_text = Column(Text)
+    patterns_json = Column(Text)
+    event_count = Column(Integer, default=0)
+    updated_at = Column(String)
+
+
 def _database_url() -> str:
     # strip(): a copy-pasted connection string often carries a trailing
     # space/newline, which breaks libpq parsing entirely.
@@ -397,6 +433,9 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
             "pings": scenario.get("pings", {}),
             "habits": seed_data.WEEKDAY_HABITS,
             "skips": {},
+            # Scenarios are fixed demo states; learned patterns would
+            # make benchmark numbers depend on whoever ran it last.
+            "learned": [],
         }
 
     wn = week_numbers(db, user, now)
@@ -416,6 +455,13 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
     for p in db.query(Ping).all():
         pings[p.shop_id] = {"status": p.status, "mins_ago": p.mins_ago}
     blind = db.query(BlindSession).filter_by(user_id=user.id, active=True).first()
+    # Learn & Adapt: mine this user's history fresh for this request.
+    # A mining failure must not break the decision — fall back to no
+    # learned patterns, which is exactly the pre-learning behaviour.
+    try:
+        learned = learned_patterns(db, user, now)
+    except Exception:  # noqa: BLE001
+        learned = []
     return {
         "now": now.isoformat(),
         "user": {"weekly_allowance": user.weekly_allowance, "veg": bool(user.veg),
@@ -437,8 +483,11 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
                   if blind else None),
         "catalog": seed_data.EATERIES,
         "pings": pings,
-        "habits": seed_data.WEEKDAY_HABITS,
+        # Learned dinner-out habits override the seeded reserve for
+        # that weekday; everything else keeps the seed.
+        "habits": _habits_with_learned(learned),
         "skips": skips,
+        "learned": learned,
     }
 
 
@@ -446,6 +495,100 @@ def _meal_for(now: datetime) -> str:
     from .engine import resolve_meal
     meal, _ = resolve_meal(now)
     return meal
+
+
+# ---------------------------------------------------------------- learning
+def shop_by_id(shop_id: str | None) -> dict | None:
+    for shop in seed_data.EATERIES:
+        if shop["id"] == shop_id:
+            return shop
+    return None
+
+
+def shop_travel_mins(shop_id: str | None) -> int | None:
+    """Walk time for a shop; the mess is a 2-minute walk by definition."""
+    if shop_id == "mess":
+        return 2
+    shop = shop_by_id(shop_id)
+    return shop["walk_mins"] if shop else None
+
+
+def dish_tags(shop_id: str | None, dish_name: str | None) -> tuple[bool, bool]:
+    """(heavy, veg) for a dish by shop + name, searching every meal.
+    Unknown dish -> (False, False): tags are never guessed."""
+    shop = shop_by_id(shop_id)
+    if not shop or not dish_name:
+        return False, False
+    for dishes in shop.get("menu", {}).values():
+        for dish in dishes:
+            if dish["name"] == dish_name:
+                return bool(dish.get("heavy")), bool(dish.get("veg"))
+    return False, False
+
+
+def log_learning_event(db, user_id: str, now: datetime, kind: str,
+                       meal: str, intent: str | None = None,
+                       shop_id: str | None = None,
+                       dish_name: str | None = None,
+                       cost: int | None = None,
+                       travel_mins: int | None = None,
+                       heavy: bool = False, veg: bool = False) -> None:
+    """Best-effort event write. Any failure rolls back this write only
+    and is swallowed — learning must never break the main request."""
+    try:
+        if travel_mins is None:
+            travel_mins = shop_travel_mins(shop_id)
+        db.add(LearningEvent(
+            user_id=user_id, ts=now.isoformat(), weekday=now.weekday(),
+            meal=meal, kind=kind, intent=intent, shop_id=shop_id,
+            dish_name=dish_name, cost=cost, travel_mins=travel_mins,
+            heavy=bool(heavy), veg=bool(veg)))
+        db.commit()
+    except Exception:  # noqa: BLE001 - logging is never load-bearing
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def learning_event_dicts(db, user_id: str) -> list[dict]:
+    """All of a user's learning events as miner-ready dicts, oldest
+    first, with shop_name enriched from the catalog for notes."""
+    rows = (db.query(LearningEvent).filter_by(user_id=user_id)
+            .order_by(LearningEvent.id).all())
+    out = []
+    for e in rows:
+        shop = shop_by_id(e.shop_id)
+        out.append({
+            "ts": e.ts, "weekday": e.weekday, "meal": e.meal,
+            "kind": e.kind, "intent": e.intent, "shop_id": e.shop_id,
+            "shop_name": shop["name"] if shop else e.shop_id,
+            "dish_name": e.dish_name, "cost": e.cost,
+            "travel_mins": e.travel_mins,
+            "heavy": bool(e.heavy), "veg": bool(e.veg),
+        })
+    return out
+
+
+def learned_patterns(db, user: User, now: datetime) -> list[dict]:
+    from . import learning
+    return learning.mine_patterns(learning_event_dicts(db, user.id), now,
+                                  user_veg=bool(user.veg))
+
+
+def _habits_with_learned(patterns: list[dict]) -> dict:
+    """Seed weekday habits, with any learned dinner-out habit replacing
+    that weekday's dinner reserve. Always a copy — the seed dict is
+    shared module state and must never be mutated."""
+    habits = {day: dict(h) for day, h in seed_data.WEEKDAY_HABITS.items()}
+    day_names = ("monday", "tuesday", "wednesday", "thursday",
+                 "friday", "saturday", "sunday")
+    for p in patterns:
+        if p["kind"] == "dinner_out_habit" and p.get("weekday") is not None:
+            day = habits[day_names[p["weekday"]]]
+            day["dinner_out"] = True
+            day["dinner_typical"] = int(p.get("typical_cost") or 0)
+    return habits
 
 
 # ---------------------------------------------------------------- state ops

@@ -183,6 +183,45 @@ def probe_llm(model: str | None = None) -> dict:
                 "error": type(exc).__name__}
 
 
+def write_memory_report(patterns: list, recent_events: list) -> str | None:
+    """3-5 sentence memory summary, written ONLY from the deterministic
+    mined patterns and a compact recent-events summary.
+
+    Returns None on any failure (no key, timeout, bad response) — the
+    caller keeps the previous report. This text is context for chat,
+    never a source of decisions, and it must not invent facts: every
+    claim has to come from the pattern notes / event lines passed in.
+    """
+    if not GEMINI_API_KEY:
+        return None
+    if not patterns and not recent_events:
+        return None
+    import json as _json
+    prompt = (
+        "You write a short memory note about one hostel student's eating "
+        "habits for an app that recommends meals. Write 3-5 plain "
+        "sentences in second person ('You usually...'). Use ONLY the "
+        "facts in the mined patterns and recent events below. Never "
+        "invent a shop, dish, price, day, reason or habit that is not "
+        "stated there. If the evidence is thin, say the picture is "
+        "still forming. Do not give advice.\n\n"
+        f"MINED PATTERNS (JSON): {_json.dumps(patterns)}\n\n"
+        f"RECENT EVENTS (oldest first):\n" + "\n".join(recent_events)
+    )
+    try:
+        import httpx
+        resp = httpx.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}",
+            json={"contents": [{"parts": [{"text": prompt}]}]},
+            timeout=20.0)
+        data = resp.json()
+        text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+        return text or None
+    except Exception:
+        return None
+
+
 def infer_habits(meal_events: list) -> dict:
     """Weekday dinner-out pattern, from real meal history.
 

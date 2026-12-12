@@ -245,11 +245,68 @@ def decide_endpoint(body: DecideIn, db: Session = Depends(get_db),
     return _decide(db, body.at, body.scenario, user_id)
 
 
+# ---------------------------------------------------------------- learning
+def _memory_row(db: Session, user_id: str):
+    return db.query(store.UserMemory).filter_by(user_id=user_id).first()
+
+
+def _event_summary_lines(events: list[dict], limit: int = 30) -> list[str]:
+    """Compact one-line-per-event summary for the memory report prompt.
+    Facts only — the model may not add anything beyond these lines."""
+    lines = []
+    for e in events[-limit:]:
+        bits = [str(e.get("ts", ""))[:16], e.get("kind") or ""]
+        if e.get("intent"):
+            bits.append(f"intent={e['intent']}")
+        if e.get("shop_name"):
+            bits.append(str(e["shop_name"]))
+        if e.get("dish_name"):
+            bits.append(str(e["dish_name"]))
+        if e.get("cost") is not None:
+            bits.append(f"Rs.{e['cost']}")
+        lines.append(" ".join(b for b in bits if b))
+    return lines
+
+
+def _maybe_refresh_memory(db: Session, user) -> None:
+    """Refresh the LLM memory report when enough new events exist:
+    >=10 since the stored report, or >=5 with no report yet. Any
+    failure (model down, DB hiccup) keeps the old row and is
+    swallowed — memory is context, never load-bearing."""
+    try:
+        count = (db.query(store.LearningEvent)
+                 .filter_by(user_id=user.id).count())
+        row = _memory_row(db, user.id)
+        due = (count - row.event_count >= 10) if row else (count >= 5)
+        if not due:
+            return
+        now = store.now_ist()
+        patterns = store.learned_patterns(db, user, now)
+        events = store.learning_event_dicts(db, user.id)
+        report = llm.write_memory_report(
+            patterns, _event_summary_lines(events))
+        if not report:
+            return
+        if row is None:
+            row = store.UserMemory(user_id=user.id)
+            db.add(row)
+        row.report_text = report
+        row.patterns_json = json.dumps(patterns)
+        row.event_count = count
+        row.updated_at = now.isoformat()
+        db.commit()
+    except Exception:  # noqa: BLE001 - memory refresh is best-effort
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 # ---------------------------------------------------------------- chat
-def _chat_context(decision: dict) -> dict:
+def _chat_context(decision: dict, memory_report: str | None = None) -> dict:
     """The compact decision the model is allowed to talk about."""
     rec = decision.get("recommendation") or {}
-    return {
+    ctx = {
         "meal": decision.get("meal"),
         "recommendation": {"dish": rec.get("dish"), "shop": rec.get("shop_name"),
                            "landed_cost": rec.get("landed_cost"),
@@ -262,7 +319,14 @@ def _chat_context(decision: dict) -> dict:
                      "why": b.get("why")}
                     for b in decision.get("blocked", [])[:6]],
         "budget": decision.get("budget", {}),
+        "learned_notes": decision.get("learned_notes", []),
     }
+    if memory_report:
+        # What the app remembers about this user's habits, written
+        # from mined patterns. Context for tone and references only;
+        # the numbers above still govern every claim.
+        ctx["memory_report"] = memory_report
+    return ctx
 
 
 def _budget_update_amount(message: str) -> int | None:
@@ -480,8 +544,9 @@ def chat(body: ChatIn, db: Session = Depends(get_db),
         raise HTTPException(400, "message too long")
     snap, now, user, scen = _snapshot(db, body.at, body.scenario, user_id)
     decision = _run_decision(db, snap, now, user_id, body.scenario)
+    memory = _memory_row(db, user_id)
     parsed = llm.understand_chat(
-        msg, _chat_context(decision),
+        msg, _chat_context(decision, memory.report_text if memory else None),
         [{"role": h.role, "text": h.text} for h in body.history])
     if parsed is None:
         raise HTTPException(
@@ -493,9 +558,25 @@ def chat(body: ChatIn, db: Session = Depends(get_db),
         amount = _budget_update_amount(msg)
         if amount is not None:
             intent, slots = "set_allowance", {"amount": amount}
+    # The pick on screen when the user spoke — that is what a skip
+    # rejects and what faster/cheaper are reacting to, so that is what
+    # the learning event records.
+    pick_before = decision.get("recommendation") or {}
     reply, action, decision = _chat_act(
         db, snap, now, user, body.scenario, user_id, decision,
         intent, slots, parsed["reply"])
+    if body.scenario is None:
+        # Scenario chat is a simulator; only live chat teaches.
+        heavy, veg = store.dish_tags(pick_before.get("shop_id"),
+                                     pick_before.get("dish"))
+        store.log_learning_event(
+            db, user_id, now, kind="chat", meal=decision.get("meal"),
+            intent=intent, shop_id=pick_before.get("shop_id"),
+            dish_name=pick_before.get("dish"),
+            cost=pick_before.get("landed_cost"),
+            travel_mins=pick_before.get("travel_mins"),
+            heavy=heavy, veg=veg)
+        _maybe_refresh_memory(db, user)
     return {"reply": reply, "intent": intent, "action": action,
             "decision": decision}
 
@@ -560,6 +641,12 @@ def commit(body: CommitIn, db: Session = Depends(get_db),
     ev = store.commit_meal(db, user, now, body.shop_id, body.dish_id,
                            dish["name"], int(dish["price"]),
                            bool(dish.get("heavy")), meal)
+    store.log_learning_event(
+        db, user_id, now, kind="commit", meal=meal,
+        shop_id=body.shop_id, dish_name=dish["name"],
+        cost=int(dish["price"]), travel_mins=shop["walk_mins"],
+        heavy=bool(dish.get("heavy")), veg=bool(dish.get("veg")))
+    _maybe_refresh_memory(db, user)
     return {"commit_id": ev.id, "status": "committed", "amount": ev.cost,
             "dish": dish["name"], "shop": shop["name"],
             "note": "Provisionally deducted. Confirm or correct it next time you open the app."}
@@ -573,6 +660,11 @@ def check_in(body: CheckInIn, db: Session = Depends(get_db),
     ev = store.check_in(db, user, body.commit_id, body.outcome, body.amount)
     if not ev:
         raise HTTPException(404, "no such pending commit")
+    heavy, veg = store.dish_tags(ev.shop_id, ev.dish_name)
+    store.log_learning_event(
+        db, user_id, store.now_ist(), kind="checkin", meal=ev.meal,
+        intent=body.outcome, shop_id=ev.shop_id, dish_name=ev.dish_name,
+        cost=ev.cost, heavy=bool(ev.heavy) or heavy, veg=veg)
     return {"commit_id": ev.id, "status": ev.status, "amount": ev.cost}
 
 
@@ -582,6 +674,12 @@ def skip(body: SkipIn, db: Session = Depends(get_db),
     """Rule 9: 1st = note, 2nd = 7-day mute + why, 3rd = hide."""
     user = store.get_or_create_user(db, user_id)
     rec = store.record_skip(db, user, body.shop_id, body.reason)
+    now = store.now_ist()
+    meal, _ = resolve_meal(now)
+    # Shop-level skip: no dish is named, so heavy/veg stay unknown
+    # (False) rather than guessed.
+    store.log_learning_event(
+        db, user_id, now, kind="skip", meal=meal, shop_id=body.shop_id)
     out = {"shop_id": body.shop_id, "skip_count": rec.count,
            "muted_until": rec.muted_until, "hidden": bool(rec.hidden)}
     if rec.count == 2:
@@ -670,6 +768,81 @@ def put_mess_menu(body: MessMenuIn, db: Session = Depends(get_db),
     user = store.get_or_create_user(db, user_id)
     store.save_mess_menu(db, user, body.mess_menu)
     return {"ok": True, "mess_menu": store.merged_mess_menu(user)}
+
+
+# ---------------------------------------------------------------- learned
+@app.get("/api/profile/learned")
+def get_learned(db: Session = Depends(get_db),
+                user_id: str = Depends(get_current_user)):
+    """Everything the app has learned about this user, inspectable:
+    patterns mined fresh from the event log, plus the stored LLM
+    memory report (refreshed lazily when enough new events exist)."""
+    user = store.get_or_create_user(db, user_id)
+    _maybe_refresh_memory(db, user)
+    now = store.now_ist()
+    memory = _memory_row(db, user_id)
+    return {
+        "patterns": store.learned_patterns(db, user, now),
+        "memory_report": memory.report_text if memory else None,
+        "memory_updated_at": memory.updated_at if memory else None,
+        "event_count": (db.query(store.LearningEvent)
+                        .filter_by(user_id=user_id).count()),
+    }
+
+
+@app.delete("/api/profile/learned")
+def delete_learned(db: Session = Depends(get_db),
+                   user_id: str = Depends(get_current_user)):
+    """Forget everything learned: events + memory report. Meal events
+    and budget are untouched — this resets learning, not the week."""
+    store.get_or_create_user(db, user_id)
+    db.query(store.LearningEvent).filter_by(user_id=user_id).delete()
+    db.query(store.UserMemory).filter_by(user_id=user_id).delete()
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/profile/learned/demo-seed")
+def demo_seed_learned(db: Session = Depends(get_db),
+                      user_id: str = Depends(get_current_user)):
+    """DEMO ONLY: simulate the past three Wednesday lunches — each
+    week the user asked the chat for a quicker option and committed
+    to the quickest shop — so the learned Wednesday-lunch pattern can
+    be shown without waiting three weeks. Events use the normal
+    kinds/intents (the miner must treat them as real signals), so
+    idempotence is guarded by counting existing Wednesday-lunch
+    faster chats instead of a marker kind."""
+    user = store.get_or_create_user(db, user_id)
+    now = store.now_ist()
+    existing = (db.query(store.LearningEvent)
+                .filter_by(user_id=user_id, kind="chat", intent="faster",
+                           weekday=2, meal="lunch").count())
+    if existing >= 3:
+        return {"ok": True, "seeded": 0,
+                "patterns": store.learned_patterns(db, user, now)}
+    # Quickest lunch shop in the real catalog (walk <= 5 if one exists).
+    lunch_shops = [s for s in seed_data.EATERIES if s.get("menu", {}).get("lunch")]
+    shop = min(lunch_shops, key=lambda s: s["walk_mins"])
+    dish = min(shop["menu"]["lunch"], key=lambda d: d["price"])
+    # Most recent Wednesday strictly before today, then the two before.
+    days_back = (now.weekday() - 2) % 7 or 7
+    seeded = 0
+    for weeks_ago in (0, 1, 2):
+        wed = (now - timedelta(days=days_back + 7 * weeks_ago)).replace(
+            hour=13, minute=0, second=0, microsecond=0)
+        store.log_learning_event(
+            db, user_id, wed, kind="chat", meal="lunch", intent="faster",
+            shop_id=shop["id"], dish_name=dish["name"],
+            cost=int(dish["price"]), travel_mins=shop["walk_mins"],
+            heavy=bool(dish.get("heavy")), veg=bool(dish.get("veg")))
+        store.log_learning_event(
+            db, user_id, wed, kind="commit", meal="lunch",
+            shop_id=shop["id"], dish_name=dish["name"],
+            cost=int(dish["price"]), travel_mins=shop["walk_mins"],
+            heavy=bool(dish.get("heavy")), veg=bool(dish.get("veg")))
+        seeded += 2
+    return {"ok": True, "seeded": seeded,
+            "patterns": store.learned_patterns(db, user, now)}
 
 
 @app.get("/api/squad")
