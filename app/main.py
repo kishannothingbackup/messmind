@@ -18,7 +18,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -79,6 +79,22 @@ class OnboardingIn(BaseModel):
     no_deep_fried: bool = False
     high_protein: bool = False
     heavy_frequency: str = "sometimes"
+
+
+class ProfileIn(BaseModel):
+    """Any subset; only the fields sent are updated."""
+    name: str | None = None
+    weekly_allowance: int | None = Field(default=None, gt=0, le=100000)
+    veg: bool | None = None
+    no_deep_fried: bool | None = None
+    high_protein: bool | None = None
+    heavy_frequency: str | None = None
+
+
+class MessMenuIn(BaseModel):
+    # {"0".."6": {"breakfast"|"lunch"|"dinner": dish name}} — sanitised
+    # in store.clean_mess_menu; unknown days/meals are ignored.
+    mess_menu: dict = {}
 
 
 class DecideIn(BaseModel):
@@ -280,6 +296,26 @@ def _pick_line(rec: dict) -> str:
     return f"{rec.get('dish')} at {rec.get('shop_name')}, ₹{rec.get('landed_cost')} a head"
 
 
+_WEEKDAY_NAMES = ("monday", "tuesday", "wednesday", "thursday",
+                  "friday", "saturday", "sunday")
+
+
+def _parse_weekday(raw, now: datetime) -> int | None:
+    """'monday'..'sunday' (full or 3-letter), or today/tomorrow relative
+    to now. Anything else is None — the caller asks, never guesses."""
+    if not isinstance(raw, str):
+        return None
+    word = raw.strip().lower()
+    if word == "today":
+        return now.weekday()
+    if word == "tomorrow":
+        return (now.weekday() + 1) % 7
+    for i, name in enumerate(_WEEKDAY_NAMES):
+        if word == name or word == name[:3]:
+            return i
+    return None
+
+
 def _chat_act(db: Session, snap: dict, now: datetime, user,
               scenario: str | None, user_id: str, decision: dict,
               intent: str, slots: dict, draft: str):
@@ -373,6 +409,31 @@ def _chat_act(db: Session, snap: dict, now: datetime, user,
                 f"₹{nb.get('meal_cap')} a head.",
                 {"type": "set_allowance", "changed": True,
                  "money_left": nb.get("money_left")}, new)
+
+    if intent == "set_mess_menu":
+        weekday = _parse_weekday(slots.get("day"), now)
+        meal = str(slots.get("meal") or "").strip().lower()
+        dish = str(slots.get("dish") or "").strip()[:store.MESS_DISH_MAX_LEN]
+        if weekday is None or meal not in store.MEALS or not dish:
+            return ("Which day and meal is that for, and what's the dish? "
+                    "For example: 'Monday dinner in mess is egg curry and chapati'.",
+                    {"type": "set_mess_menu", "changed": False}, decision)
+        day_name = _WEEKDAY_NAMES[weekday]
+        if scenario is None:
+            menu = store.saved_mess_menu(user)
+            menu.setdefault(str(weekday), {})[meal] = dish
+            store.save_mess_menu(db, user, menu)
+        # If the edited cell is the meal being decided right now, the
+        # snapshot predates the save — patch it so the refreshed
+        # decision serves the new dish.
+        if weekday == now.weekday() and meal == decision.get("meal"):
+            snap["mess"] = {"available": True, "dishes": [
+                {"name": dish, "veg": True, "fried": False, "heavy": False}]}
+        new = _run_decision(db, snap, now, user_id, scenario)
+        return (f"Done — {day_name.capitalize()} {meal} in your mess menu "
+                f"is now {dish}.",
+                {"type": "set_mess_menu", "changed": True, "day": day_name,
+                 "meal": meal, "dish": dish}, new)
 
     if intent == "veg":
         snap["user"]["veg"] = True
@@ -561,6 +622,54 @@ def onboarding(body: OnboardingIn, db: Session = Depends(get_db),
     user.heavy_frequency = body.heavy_frequency
     db.commit()
     return {"ok": True, "allowance": user.weekly_allowance}
+
+
+# ---------------------------------------------------------------- profile
+def _profile_payload(user) -> dict:
+    return {
+        "name": user.name,
+        "email": user.email,
+        "weekly_allowance": user.weekly_allowance,
+        "veg": bool(user.veg),
+        "no_deep_fried": bool(user.no_deep_fried),
+        "high_protein": bool(user.high_protein),
+        "heavy_frequency": user.heavy_frequency,
+        # Seed timetable prefilled; the user's saved dishes overlay it.
+        "mess_menu": store.merged_mess_menu(user),
+        "mess_menu_custom": bool(store.saved_mess_menu(user)),
+    }
+
+
+@app.get("/api/profile")
+def get_profile(db: Session = Depends(get_db),
+                user_id: str = Depends(get_current_user)):
+    user = store.get_or_create_user(db, user_id)
+    return _profile_payload(user)
+
+
+@app.put("/api/profile")
+def put_profile(body: ProfileIn, db: Session = Depends(get_db),
+                user_id: str = Depends(get_current_user)):
+    user = store.get_or_create_user(db, user_id)
+    updates = body.model_dump(exclude_unset=True)
+    if updates.get("name") is not None:
+        name = updates["name"].strip()[:80]
+        if name:
+            user.name = name
+    for field in ("weekly_allowance", "veg", "no_deep_fried",
+                  "high_protein", "heavy_frequency"):
+        if updates.get(field) is not None:
+            setattr(user, field, updates[field])
+    db.commit()
+    return _profile_payload(user)
+
+
+@app.put("/api/profile/mess-menu")
+def put_mess_menu(body: MessMenuIn, db: Session = Depends(get_db),
+                  user_id: str = Depends(get_current_user)):
+    user = store.get_or_create_user(db, user_id)
+    store.save_mess_menu(db, user, body.mess_menu)
+    return {"ok": True, "mess_menu": store.merged_mess_menu(user)}
 
 
 @app.get("/api/squad")

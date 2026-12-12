@@ -76,7 +76,8 @@ def _maybe_polish(text: str) -> str:
 
 
 CHAT_INTENTS = ("cheaper", "different", "skip", "set_allowance", "veg",
-                "faster", "explain", "budget", "greeting", "other")
+                "faster", "explain", "budget", "greeting", "set_mess_menu",
+                "other")
 
 
 def understand_chat(message: str, context: dict,
@@ -104,15 +105,21 @@ def understand_chat(message: str, context: dict,
         f"RECENT CHAT:\n{hist or '(none)'}\n\n"
         f"USER: {message}\n\n"
         "Reply with ONLY a JSON object, no other text: "
-        '{"intent": one of cheaper|different|skip|set_allowance|veg|faster|explain|budget|greeting|other, '
-        '"slots": {"amount": number or null, "dish": string or null}, '
+        '{"intent": one of cheaper|different|skip|set_allowance|veg|faster|explain|budget|greeting|set_mess_menu|other, '
+        '"slots": {"amount": number or null, "dish": string or null, '
+        '"day": string or null, "meal": string or null}, '
         '"reply": "your 1-3 sentence reply"}. '
         "Intent guide: cheaper = wants a lower-priced option; different = wants another option "
         "without rejecting this one; skip = explicitly rejects the current pick (does not want it, "
         "not feeling it, hates it); set_allowance = wants to change the money left or weekly "
         "allowance (put the rupee number in slots.amount, resolving it from the recent chat if "
         "the message only says 'update it'); veg = vegetarian only; faster = quickest or nearest; "
-        "explain = why this pick; budget = how the money stands; greeting = hello; other = anything else."
+        "explain = why this pick; budget = how the money stands; greeting = hello; "
+        "set_mess_menu = user states what their hostel mess serves on a day/meal (e.g. 'Monday "
+        "dinner in mess is egg curry and chapati', 'change Friday lunch to biryani') — put the "
+        "weekday name (or 'today'/'tomorrow') in slots.day, breakfast/lunch/dinner in slots.meal, "
+        "and the dish text exactly as the user said it in slots.dish, never inventing a dish; "
+        "other = anything else."
     )
     try:
         import httpx

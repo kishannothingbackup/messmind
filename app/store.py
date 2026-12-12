@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import secrets
 from datetime import date, datetime, timedelta
@@ -44,6 +45,10 @@ class User(Base):
     week_start = Column(String, default="2026-12-14")  # Monday, ISO date
     next_class_at = Column(String, nullable=True)       # ISO datetime
     eating_mins = Column(Integer, default=15)
+    # The user's own hostel mess menu as JSON:
+    # {"0".."6": {"breakfast"|"lunch"|"dinner": dish name}} (0=Monday).
+    # NULL = never saved; seed timetable stands in.
+    mess_menu = Column(Text, nullable=True)
 
 
 class SessionToken(Base):
@@ -177,12 +182,14 @@ def _ensure_auth_columns(engine):
     try/except covers two serverless invocations racing the same ALTER."""
     from sqlalchemy import inspect
     cols = {c["name"] for c in inspect(engine).get_columns("users")}
-    for name in ("email", "password_hash"):
+    for name, col_type in (("email", "VARCHAR"), ("password_hash", "VARCHAR"),
+                           ("mess_menu", "TEXT")):
         if name in cols:
             continue
         try:
             with engine.begin() as conn:
-                conn.execute(text(f"ALTER TABLE users ADD COLUMN {name} VARCHAR"))
+                conn.execute(text(
+                    f"ALTER TABLE users ADD COLUMN {name} {col_type}"))
         except Exception as exc:  # noqa: BLE001 - duplicate-column race only
             if "already exists" not in str(exc) and "duplicate column" not in str(exc):
                 raise
@@ -253,6 +260,82 @@ def get_or_create_user(db, user_id: str = "demo") -> User:
     return user
 
 
+# ---------------------------------------------------------------- mess menu
+MEALS = ("breakfast", "lunch", "dinner")
+MESS_DISH_MAX_LEN = 120
+
+
+def seed_mess_menu() -> dict:
+    """The seed timetable as the API shape: {"0".."6": {meal: dish name}},
+    "" where the mess serves nothing (e.g. Sunday dinner)."""
+    out = {}
+    for weekday in range(7):
+        day = seed_data.MESS_TIMETABLE.get(weekday, {})
+        cells = {}
+        for meal in MEALS:
+            dishes = day.get(meal) or []
+            cells[meal] = dishes[0]["name"] if dishes else ""
+        out[str(weekday)] = cells
+    return out
+
+
+def clean_mess_menu(raw) -> dict:
+    """Sanitise a mess-menu payload: known days/meals only, string values
+    only, trimmed and length-capped. Anything else is dropped, never
+    guessed at."""
+    out: dict = {}
+    if not isinstance(raw, dict):
+        return out
+    for weekday in range(7):
+        day = raw.get(str(weekday))
+        if not isinstance(day, dict):
+            continue
+        cells = {}
+        for meal in MEALS:
+            value = day.get(meal)
+            if isinstance(value, str):
+                cells[meal] = value.strip()[:MESS_DISH_MAX_LEN]
+        if cells:
+            out[str(weekday)] = cells
+    return out
+
+
+def saved_mess_menu(user: User) -> dict:
+    """The user's saved menu (cleaned), or {} if they never saved one."""
+    if not user.mess_menu:
+        return {}
+    try:
+        return clean_mess_menu(json.loads(user.mess_menu))
+    except (ValueError, TypeError):
+        return {}
+
+
+def merged_mess_menu(user: User) -> dict:
+    """Seed menu with the user's saved dishes overlaid. A saved empty
+    string means 'not set', so the seed dish shows through — the same
+    fallback the engine uses."""
+    merged = seed_mess_menu()
+    for day, cells in saved_mess_menu(user).items():
+        for meal, dish in cells.items():
+            if dish:
+                merged[day][meal] = dish
+    return merged
+
+
+def save_mess_menu(db, user: User, menu: dict) -> dict:
+    """Persist a cleaned menu dict on the user. Returns what was saved."""
+    cleaned = clean_mess_menu(menu)
+    user.mess_menu = json.dumps(cleaned)
+    db.commit()
+    return cleaned
+
+
+def custom_mess_dish(user: User, weekday: int, meal: str) -> str | None:
+    """The user's own dish for that weekday+meal, or None to use seed."""
+    dish = saved_mess_menu(user).get(str(weekday), {}).get(meal, "")
+    return dish or None
+
+
 def _week_bounds(user: User, now: datetime):
     start = date.fromisoformat(user.week_start)
     days_left = max(1, 7 - (now.date() - start).days)
@@ -320,6 +403,11 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
     from .engine import resolve_meal
     meal, _ = resolve_meal(now)
     mess_dishes = seed_data.MESS_TIMETABLE.get(now.weekday(), {}).get(meal, [])
+    custom_dish = custom_mess_dish(user, now.weekday(), meal)
+    if custom_dish:
+        # The user's own menu beats the seed timetable for this cell.
+        mess_dishes = [{"name": custom_dish, "veg": True,
+                        "fried": False, "heavy": False}]
     skips = {}
     for s in db.query(SkipRecord).filter_by(user_id=user.id).all():
         skips[s.shop_id] = {"count": s.count, "muted_until": s.muted_until,
