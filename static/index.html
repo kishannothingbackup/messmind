@@ -172,20 +172,33 @@
   .when-btn.picked{background:var(--butter);border-color:var(--butter);color:#4a2c05}
   .when-panel{max-width:1180px;margin:10px auto 0;background:var(--surface);
     border:1px solid var(--line);border-radius:24px;box-shadow:var(--soft);
-    padding:18px 20px;display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end}
-  .when-panel .when-field{display:flex;flex-direction:column;gap:6px}
-  .when-panel label{font-size:.85rem;font-weight:800;color:var(--muted);padding-left:2px}
-  .when-panel input{min-height:52px;border:2px solid var(--line);border-radius:14px;
-    padding:0 14px;background:var(--surface2);color:var(--ink);font-weight:700;color-scheme:light dark}
-  .when-panel input:focus{border-color:var(--coral);outline:none}
-  .when-actions{display:flex;gap:10px;flex-wrap:wrap;margin-left:auto}
+    padding:18px 20px}
+  .when-group + .when-group{margin-top:16px}
+  .when-label{display:block;font-size:.85rem;font-weight:800;color:var(--muted);
+    margin:0 0 8px;padding-left:2px}
+  .when-chips{display:grid;gap:8px}
+  .when-days{grid-template-columns:repeat(7,minmax(0,1fr))}
+  .when-meals{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .when-chip{position:relative;min-height:48px;border:2px solid var(--line);border-radius:16px;
+    background:var(--surface2);color:var(--ink);font-weight:800;font-size:.95rem;
+    padding:0 6px 6px;transition:transform .15s,filter .15s,border-color .15s}
+  .when-chip:hover{border-color:var(--coral)}
+  .when-chip:active{transform:scale(.97)}
+  .when-chip.selected{background:var(--coral);border-color:var(--coral);color:#fff7ec;
+    font-weight:900;box-shadow:var(--btn-clay)}
+  /* A dot marks today, so the week has an anchor. */
+  .when-chip.is-today::after{content:"";position:absolute;left:50%;bottom:6px;
+    transform:translateX(-50%);width:6px;height:6px;border-radius:50%;background:var(--orange)}
+  .when-chip.selected.is-today::after{background:#fff7ec}
+  .when-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:flex-end;margin-top:18px}
   .btn-when-show{background:var(--coral);color:#fff7ec;min-height:52px;padding:0 24px;box-shadow:var(--btn-clay)}
   .btn-when-now{background:transparent;border:2px solid var(--line);color:var(--ink);min-height:52px;padding:0 22px}
   .btn-when-now:hover{border-color:var(--coral);color:var(--coral-deep)}
   @media (max-width:640px){
-    .when-panel .when-field{flex:1 1 140px}
-    .when-panel input{width:100%}
-    .when-actions{margin-left:0;width:100%}
+    /* Seven day chips cannot keep 44px targets in one phone-width row,
+       so they wrap to four over three. */
+    .when-days{grid-template-columns:repeat(4,minmax(0,1fr))}
+    .when-actions{width:100%}
     .when-actions .btn{flex:1;padding:0 12px}
   }
   .status{font-size:.9rem;font-weight:800;color:var(--muted);margin:-6px 4px 14px}
@@ -571,7 +584,7 @@
     .status{margin:-2px 2px 10px}
     .account-box{padding:18px 16px;border-radius:26px}
     .when-panel{padding:16px}
-    .when-panel input{font-size:16px;min-width:0}
+    .when-chip{font-size:.92rem}
 
     main{padding:12px 16px 10px}
     .greeting{margin:2px 2px 10px}
@@ -729,19 +742,31 @@
     <div class="appbar-in">
       <div class="wordmark"><span class="leaf"></span>MessMind</div>
       <button class="when-btn" id="whenBtn" type="button" aria-expanded="false" aria-controls="whenPanel"
-        aria-label="Choose the day and time for the recommendation">
+        aria-label="Choose a day and meal for the recommendation">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M3.5 10h17"/><path d="M8 3v4"/><path d="M16 3v4"/></svg>
         <span id="whenBtnLabel">Now</span>
       </button>
     </div>
     <div class="when-panel hidden" id="whenPanel">
-      <div class="when-field">
-        <label for="whenDate">Day</label>
-        <input id="whenDate" type="date" />
+      <div class="when-group">
+        <span class="when-label" id="whenDayLabel">Day</span>
+        <div class="when-chips when-days" role="group" aria-labelledby="whenDayLabel">
+          <button class="when-chip" type="button" data-day="1" aria-pressed="false">Mon</button>
+          <button class="when-chip" type="button" data-day="2" aria-pressed="false">Tue</button>
+          <button class="when-chip" type="button" data-day="3" aria-pressed="false">Wed</button>
+          <button class="when-chip" type="button" data-day="4" aria-pressed="false">Thu</button>
+          <button class="when-chip" type="button" data-day="5" aria-pressed="false">Fri</button>
+          <button class="when-chip" type="button" data-day="6" aria-pressed="false">Sat</button>
+          <button class="when-chip" type="button" data-day="0" aria-pressed="false">Sun</button>
+        </div>
       </div>
-      <div class="when-field">
-        <label for="whenTime">Time</label>
-        <input id="whenTime" type="time" />
+      <div class="when-group">
+        <span class="when-label" id="whenMealLabel">Meal</span>
+        <div class="when-chips when-meals" role="group" aria-labelledby="whenMealLabel">
+          <button class="when-chip" type="button" data-meal="breakfast" aria-pressed="false">Breakfast</button>
+          <button class="when-chip" type="button" data-meal="lunch" aria-pressed="false">Lunch</button>
+          <button class="when-chip" type="button" data-meal="dinner" aria-pressed="false">Dinner</button>
+        </div>
       </div>
       <div class="when-actions">
         <button class="btn btn-when-now" id="whenNowBtn" type="button">Back to now</button>
@@ -891,7 +916,8 @@ var SNAPSHOT_AT = "11 Dec 2026, 7:46 pm IST";
 const FALLBACK={"live":{"meal":"dinner","at":"2026-12-11T19:46:22.108492","is_next_meal":false,"budget":{"allowance":750,"confirmed_spent":0,"unconfirmed":0,"money_left":750,"days_left":10,"safe_today":75,"reserve_today":0,"meal_cap":75,"shortfall":false,"rest_of_week_planned":865,"rest_of_week_warning":true},"group":{"cap":75,"tightest":"your budget","members":[],"blind":false},"cooldown":{"active":false,"heavy_in_4_days":0},"recommendation":{"type":"outside","shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"1 Chapati","dish_id":"aryaas_chapati_d","landed_cost":17,"travel_mins":22,"travel_mode":"walk","score":93.2,"tight":false,"unverified":true,"reasons":["Rs.17/head (walk)","veg","light","Unverified availability \u00b7 no recent ping"]},"alternatives":[{"type":"outside","shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Chapati + Dal Curry","dish_id":"cus_chapati_dal","landed_cost":50,"travel_mins":3,"travel_mode":"walk","score":80.0,"tight":false,"unverified":true,"reasons":["Rs.50/head (walk)","veg","light","Unverified availability \u00b7 no recent ping"]}],"blocked":[{"shop_id":"mess","shop_name":"Hostel Mess","dish":"Chapati + Chicken Curry","why":"non-veg, but someone in the group is veg"},{"shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Egg Curry + Parotta","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Normal Chicken Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Full Meat Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Al Taza Special Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Plate Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Butter Chicken","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Garlic Chicken","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Chicken Schezwan Fried Rice","why":"non-veg, but someone in the group is veg"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"Ghee Roast Dosa","why":"Rs.90/head over the Rs.75 cap"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"Paneer Butter Masala","why":"Rs.140/head over the Rs.75 cap"},{"shop_id":"biriyani_souq","shop_name":"Biriyani Souq","dish":null,"why":"closed for dinner"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Beef Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Mutton Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Egg Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Alfaham Chicken (Normal)","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Chicken Biriyani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Ghee Rice","why":"Rs.140/head over the Rs.75 cap"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Thalappakatti Chicken Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Mutton Kola Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Veg Meals","why":"Rs.199/head over the Rs.75 cap"}],"muted":[],"trace":["Current meal by the clock: dinner.","No later out-meal to reserve for \u2014 dinner cap is safe today, Rs.75.","Rest-of-week warning: planned outs of Rs.865 exceed money left (Rs.750).","Group intersection: tightest cap is your budget at Rs.75/head.","Mess is serving but every dish is vetoed or in cooldown.","Top outside pick: Hotel Sree Aryaas (Pure Veg) \u2014 1 Chapati."],"moments":{"cooldown":false,"class_break":false,"group":false,"unverified":true,"skip":false,"budget_confidence":false},"explanation":"At Hotel Sree Aryaas (Pure Veg), 1 chapati is Rs.17 a head for walk-ins, and today's safe amount is Rs.75."},"week":{"allowance":750,"confirmed_spent":0,"unconfirmed":0,"days_left":10,"week_start":"2026-12-14","history":[],"pending_commits":[],"habits":{"monday":{"dinner_out":true,"dinner_typical":100,"lunch_out":false,"lunch_typical":0},"tuesday":{"dinner_out":false,"dinner_typical":0,"lunch_out":false,"lunch_typical":0},"wednesday":{"dinner_out":false,"dinner_typical":0,"lunch_out":false,"lunch_typical":0},"thursday":{"dinner_out":true,"dinner_typical":100,"lunch_out":false,"lunch_typical":0},"friday":{"dinner_out":true,"dinner_typical":155,"lunch_out":false,"lunch_typical":0},"saturday":{"dinner_out":true,"dinner_typical":155,"lunch_out":true,"lunch_typical":100},"sunday":{"dinner_out":false,"dinner_typical":0,"lunch_out":false,"lunch_typical":0}}}};
 
 var state = {
-  at: null, data: null, week: null, current: null, alternatives: [],
+  at: null, whenDay: null, whenMeal: null, whenSayTimer: null,
+  data: null, week: null, current: null, alternatives: [],
   skippedList: [], exhausted: false, committed: null, source: "connecting", greeted: false,
   chatHistory: [], chatBusy: false, decisionSeq: 0,
   page: "home", analysisLoaded: false,
@@ -982,13 +1008,18 @@ function fetchJSON(url, ms){
 
 /* ---------------- loading ---------------- */
 /* atISO is null for the live decision, or an ISO datetime chosen in the
-   calendar picker. The button label always shows which one is on screen,
-   so a chosen time never looks like live by mistake. */
+   day/meal picker. The button label always shows which one is on screen,
+   so a chosen day never looks like live by mistake. The label is read back
+   in IST, matching the explicit +05:30 the picker sends. */
 function atLabel(iso){
   var t = new Date(iso);
   if (isNaN(t)) return "Now";
-  return t.toLocaleDateString("en-IN", {weekday:"short", day:"numeric", month:"short"}) +
-    ", " + t.toLocaleTimeString("en-IN", {hour:"numeric", minute:"2-digit"});
+  var day = t.toLocaleDateString("en-IN",
+    {weekday:"short", timeZone:"Asia/Kolkata"});
+  var hour = Number(t.toLocaleTimeString("en-GB",
+    {hour:"2-digit", hourCycle:"h23", timeZone:"Asia/Kolkata"})) % 24;
+  var meal = hour < 11 ? "Breakfast" : hour < 17 ? "Lunch" : "Dinner";
+  return day + " \u00B7 " + meal;
 }
 function renderWhenButton(){
   $("whenBtnLabel").textContent = state.at ? atLabel(state.at) : "Now";
@@ -2424,8 +2455,77 @@ $("pfChatForm").addEventListener("submit", function(e){
 $("pfChipRow").querySelectorAll("button").forEach(function(b){
   b.addEventListener("click", function(){ handleProfileChat(b.textContent); });
 });
-/* ---------------- day/time picker ---------------- */
+/* ---------------- day/meal picker ----------------
+   Days are weekdays (Mon–Sun) and times are meals, never numbered dates
+   or clock times. A day+meal resolves to the next occurrence of that
+   weekday (today if it is that weekday) at a representative IST time
+   inside the backend's meal window, sent with an explicit +05:30 offset
+   so it is read as IST however the device clock is set. */
 function pad2(n){ return (n < 10 ? "0" : "") + n; }
+var WHEN_MEAL_TIME = {breakfast:"08:15:00", lunch:"13:00:00", dinner:"20:00:00"};
+function istNow(){
+  var parts = {};
+  new Intl.DateTimeFormat("en-GB", {timeZone:"Asia/Kolkata", year:"numeric",
+    month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit",
+    hourCycle:"h23"}).formatToParts(new Date()).forEach(function(p){
+      parts[p.type] = p.value;
+    });
+  var year = Number(parts.year), month = Number(parts.month),
+      day = Number(parts.day);
+  return {
+    year: year, month: month, day: day,
+    weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay(),
+    mins: (Number(parts.hour) % 24) * 60 + Number(parts.minute)
+  };
+}
+/* The live meal, mirroring the backend's windows: breakfast to 10:30,
+   lunch to 15:30, dinner to 22:00, then tomorrow's breakfast. Between
+   windows the next meal today is the current one. */
+function defaultWhen(){
+  var n = istNow();
+  if (n.mins < 630) return {day:n.weekday, meal:"breakfast"};
+  if (n.mins < 930) return {day:n.weekday, meal:"lunch"};
+  if (n.mins < 1320) return {day:n.weekday, meal:"dinner"};
+  return {day:(n.weekday + 1) % 7, meal:"breakfast"};
+}
+function whenISO(day, meal){
+  var n = istNow();
+  var delta = (day - n.weekday + 7) % 7;
+  var d = new Date(Date.UTC(n.year, n.month - 1, n.day + delta));
+  return d.getUTCFullYear() + "-" + pad2(d.getUTCMonth() + 1) + "-" +
+    pad2(d.getUTCDate()) + "T" + WHEN_MEAL_TIME[meal] + "+05:30";
+}
+function renderWhenChips(){
+  var today = istNow().weekday;
+  $("whenPanel").querySelectorAll(".when-chip").forEach(function(chip){
+    var selected = chip.dataset.day != null
+      ? Number(chip.dataset.day) === state.whenDay
+      : chip.dataset.meal === state.whenMeal;
+    chip.classList.toggle("selected", selected);
+    chip.setAttribute("aria-pressed", selected ? "true" : "false");
+    if (chip.dataset.day != null){
+      var isToday = Number(chip.dataset.day) === today;
+      chip.classList.toggle("is-today", isToday);
+      chip.setAttribute("aria-label",
+        chip.textContent + (isToday ? " (today)" : ""));
+    }
+  });
+}
+/* One chat note per settled selection, not one per chip tap. */
+function announceWhen(){
+  clearTimeout(state.whenSayTimer);
+  state.whenSayTimer = setTimeout(function(){
+    state.whenSayTimer = null;
+    if (state.at)
+      aiSay("Showing the pick for " + atLabel(state.at) + " — checking again.");
+  }, 900);
+}
+function applyWhenSelection(){
+  var iso = whenISO(state.whenDay, state.whenMeal);
+  if (iso === state.at) return;
+  loadDecision(iso);
+  announceWhen();
+}
 function closeWhenPanel(){
   $("whenPanel").classList.add("hidden");
   $("whenBtn").setAttribute("aria-expanded", "false");
@@ -2434,31 +2534,46 @@ $("whenBtn").addEventListener("click", function(){
   var panel = $("whenPanel");
   var opening = panel.classList.contains("hidden");
   if (opening){
-    var base = state.at ? new Date(state.at) : new Date();
-    if (isNaN(base)) base = new Date();
-    $("whenDate").value = base.getFullYear() + "-" + pad2(base.getMonth() + 1) +
-      "-" + pad2(base.getDate());
-    $("whenTime").value = pad2(base.getHours()) + ":" + pad2(base.getMinutes());
+    /* Reopening on a picked day shows that pick; from live it defaults
+       to today and the current meal. */
+    if (!state.at || state.whenDay == null || !state.whenMeal){
+      var dflt = defaultWhen();
+      state.whenDay = dflt.day;
+      state.whenMeal = dflt.meal;
+    }
+    renderWhenChips();
     panel.classList.remove("hidden");
     $("whenBtn").setAttribute("aria-expanded", "true");
-    $("whenDate").focus();
+    var selected = panel.querySelector(".when-days .when-chip.selected");
+    if (selected) selected.focus({preventScroll:true});
   } else {
     closeWhenPanel();
   }
 });
+$("whenPanel").querySelectorAll(".when-chip").forEach(function(chip){
+  chip.addEventListener("click", function(){
+    if (chip.dataset.day != null) state.whenDay = Number(chip.dataset.day);
+    else state.whenMeal = chip.dataset.meal;
+    renderWhenChips();
+    /* Load straight away but stay open, so the other row can still be
+       changed before closing the panel. */
+    applyWhenSelection();
+  });
+});
 $("whenShowBtn").addEventListener("click", function(){
-  var date = $("whenDate").value, time = $("whenTime").value;
-  if (!date || !time){
-    if (!date) $("whenDate").focus(); else $("whenTime").focus();
-    return;
-  }
-  var picked = new Date(date + "T" + time);
-  if (isNaN(picked)) return;
+  var pending = !!state.whenSayTimer;
+  clearTimeout(state.whenSayTimer);
+  state.whenSayTimer = null;
+  var iso = whenISO(state.whenDay, state.whenMeal);
+  var changed = iso !== state.at;
   closeWhenPanel();
-  loadDecision(picked.toISOString());
-  aiSay("Showing the pick for " + atLabel(state.at) + " — checking again.");
+  if (changed) loadDecision(iso);
+  if (changed || pending)
+    aiSay("Showing the pick for " + atLabel(state.at) + " — checking again.");
 });
 $("whenNowBtn").addEventListener("click", function(){
+  clearTimeout(state.whenSayTimer);
+  state.whenSayTimer = null;
   closeWhenPanel();
   if (!state.at) return;
   loadDecision(null);
