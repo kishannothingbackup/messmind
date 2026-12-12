@@ -280,6 +280,8 @@
   .budget .k{font-size:.82rem;font-weight:800;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .budget .v{font-size:1.35rem;font-weight:900;letter-spacing:-.02em;line-height:1.2;white-space:nowrap;font-variant-numeric:tabular-nums}
   .budget .s{color:var(--muted);font-size:.83rem;line-height:1.4;font-weight:600}
+  .budget .rollover{grid-column:1/-1;font-size:.9rem;font-weight:700;color:var(--muted);line-height:1.45}
+  .budget .rollover b{color:var(--ink);font-weight:900}
   .warn{margin-top:12px;background:var(--warn-bg);color:var(--warn-ink);border-radius:18px;padding:12px 18px;line-height:1.5;font-size:.92rem;font-weight:700}
   @media (max-width:700px){ .budget{grid-template-columns:repeat(2,minmax(0,1fr))} .budget>div{padding:11px 16px} .budget .v{font-size:1.15rem} }
   .squad-strip{margin-top:14px;background:var(--surface);border:1px solid var(--line);
@@ -1191,10 +1193,14 @@ function renderBudget(){
     ["Meal cap", inr(b.meal_cap), "tightest cap: " + (d.group ? d.group.tightest : "your budget")],
     ["Days left", b.days_left, b.confirmed_spent ? inr(b.confirmed_spent) + " confirmed spent" : "nothing confirmed spent yet"]
   ];
+  var rollover = Number(b.rollover_saved) || 0;
   $("budgetStrip").innerHTML = cells.map(function(c){
     return "<div><div class=\"k\">" + esc(c[0]) + "</div><div class=\"v\">" + esc(c[1]) +
       "</div><div class=\"s\">" + esc(c[2]) + "</div></div>";
-  }).join("");
+  }).join("") + (rollover >= 50
+    ? "<div class=\"rollover\">Saved <b>" + inr(Math.round(rollover)) +
+      "</b> earlier this week \u2014 it rolled into today.</div>"
+    : "");
   var warns = [];
   if (b.shortfall) warns.push("Shortfall: a later meal today is planned, but safe-today money does not cover it — this meal\u2019s cap is " + inr(b.meal_cap) + ".");
   if (b.unconfirmed) warns.push(inr(b.unconfirmed) + " is committed but unconfirmed, so the budget is working with less certainty than usual.");
@@ -1759,11 +1765,15 @@ function renderAnalysis(w){
       "mess meals / meals out, of " + history.length + " logged"]);
     tiles.push(["Heavy meals", heavyCount, "in the last 7 days"]);
   }
+  var rollover = Number(w.rollover_saved) || 0;
   html += "<div class=\"budget" + (history.length ? "" : " two") + "\" aria-label=\"Week summary\">" +
     tiles.map(function(c){
       return "<div><div class=\"k\">" + esc(c[0]) + "</div><div class=\"v\">" + esc(c[1]) +
         "</div><div class=\"s\">" + esc(c[2]) + "</div></div>";
-    }).join("") + "</div>";
+    }).join("") + (rollover >= 50
+      ? "<div class=\"rollover\">Saved <b>" + inr(Math.round(rollover)) +
+        "</b> earlier this week \u2014 it rolled into today.</div>"
+      : "") + "</div>";
 
   if (pending.length){
     html += "<section class=\"card\" aria-label=\"Pending check-ins\">" +
