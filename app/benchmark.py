@@ -212,7 +212,7 @@ def build_cases():
         _base_snapshot(user={"veg": True, "high_protein": True},
                        history=[{"date": "2026-12-15", "meal": "lunch", "heavy": True, "cost": 120, "shop_id": "pallath"},
                                 {"date": "2026-12-16", "meal": "dinner", "heavy": True, "cost": 120, "shop_id": "pallath"}]),
-        {"forbidden_dish_ids": ["pal_beef_biriyani", "thaal_veg_biriyani"]},
+        {"forbidden_dish_ids": ["pal_beef_biriyani", "kis_veg_biriyani"]},
         "I'm veg, want protein, had biriyani twice already."))
     cases.append(_case("case_33", "multi_rule",
         _base_snapshot(now="2026-12-20T19:30:00",
@@ -226,8 +226,8 @@ def build_cases():
     cases.append(_case("case_34", "multi_rule",
         _base_snapshot(user={"no_deep_fried": True},
                        history=[{"date": "2026-12-16", "meal": "lunch", "heavy": True, "cost": 120, "shop_id": "pallath"},
-                                {"date": "2026-12-15", "meal": "dinner", "heavy": True, "cost": 90, "shop_id": "thaal"}]),
-        {"forbidden_dish_ids": ["pal_beef_biriyani", "thaal_chicken_biriyani"]},
+                                {"date": "2026-12-15", "meal": "dinner", "heavy": True, "cost": 160, "shop_id": "kismath"}]),
+        {"forbidden_dish_ids": ["pal_beef_biriyani", "kis_chicken_biriyani"]},
         "No fried food, and I have had enough heavy food this week."))
     cases.append(_case("case_35", "multi_rule",
         _base_snapshot(week={"confirmed_spent": 600, "unconfirmed": 50, "days_left": 2},

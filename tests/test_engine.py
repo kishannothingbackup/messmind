@@ -52,7 +52,7 @@ def test_monday_fresh_mess_first_and_cap_107():
 def test_thursday_tight_mess_wins_biriyani_blocked():
     d = decide(_snap_from_scenario("thursday"))
     assert d["budget"]["money_left"] == 190
-    assert d["budget"]["unconfirmed"] == 100  # Aryaas masala dosa pending
+    assert d["budget"]["unconfirmed"] == 100  # CUSAT Restaurant chicken biriyani pending
     assert d["budget"]["safe_today"] == 47  # 190 // 4
     assert d["budget"]["shortfall"] is True  # 100 dinner habit > 47
     assert d["budget"]["meal_cap"] == 0
@@ -71,11 +71,11 @@ def test_rush_slow_shops_are_tight_not_late():
     tight = [c for c in d["alternatives"] + ([d["recommendation"]] if d["recommendation"] else [])
              if c.get("tight")]
     assert tight, "someone should be flagged Tight in the rush state"
-    # Aryaas chapati by auto fits the 35-min break, tight at 7 mins to
-    # spare — and since the 12 Dec scoring rebalance it headlines over
-    # mess (71 vs 70 incl. ate-out-last bonus); mess is the Rs.0 fallback.
-    assert d["recommendation"]["shop_id"] == "sree_aryaas"
-    assert d["recommendation"]["dish"] == "1 Chapati"
+    # 25 mins to class: only the campus canteen fits (3 walk + 6 prep
+    # + 15 eating = 24, tight with 1 min spare) and headlines over
+    # mess; mess is the Rs.0 fallback. Sree Aryaas, the old rush pick,
+    # is permanently closed and out of the catalog.
+    assert d["recommendation"]["shop_id"] == "cusat_restaurant"
     assert d["recommendation"]["tight"] is True
     assert any(a["type"] == "mess" for a in d["alternatives"])
 

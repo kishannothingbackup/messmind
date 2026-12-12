@@ -78,7 +78,7 @@ def test_cooldown_only_heavy_outside_mess_wins():
         {"date": "2026-12-14", "meal": "lunch", "heavy": True,
          "cost": 200, "shop_id": "pallath"},
         {"date": "2026-12-15", "meal": "dinner", "heavy": True,
-         "cost": 280, "shop_id": "thaal"},
+         "cost": 290, "shop_id": "thalappakatti"},
     ]
     d = decide(_snap("2026-12-16T13:00:00", days_left=5,
                      history=history, catalog=heavy_shop))
@@ -120,12 +120,13 @@ def test_variety_bonus_flips_close_call():
 
 
 def test_special_mess_dish_competitive_at_moderate_cap():
-    # Monday dinner chicken biriyani at cap Rs.60: special bonus lifts
-    # mess to 71 and it beats the best outside (66.7). The same cap
-    # with a plain mess dish headlines outside instead.
-    d = decide(_snap("2026-12-14T20:00:00", allowance=420,
+    # Monday dinner chicken biriyani at cap Rs.45: special bonus lifts
+    # mess to 71 and it beats the best outside (Rs.33 canteen combo,
+    # ~67.7 with verified Maps prices). The same cap with a plain
+    # mess dish headlines outside instead.
+    d = decide(_snap("2026-12-14T20:00:00", allowance=315,
                      weekly_pool=False))
-    assert d["budget"]["meal_cap"] == 60
+    assert d["budget"]["meal_cap"] == 45
     assert d["recommendation"]["type"] == "mess"
     assert d["recommendation"]["dish"] == "Chicken biriyani"
     assert d["recommendation"]["score"] == 71.0
@@ -133,7 +134,7 @@ def test_special_mess_dish_competitive_at_moderate_cap():
 
     plain = [{"name": "Kanji + payar", "veg": True,
               "fried": False, "heavy": False}]
-    d = decide(_snap("2026-12-14T20:00:00", allowance=420,
+    d = decide(_snap("2026-12-14T20:00:00", allowance=315,
                      weekly_pool=False, mess_dishes=plain))
     assert d["recommendation"]["type"] == "outside"
     assert _mess_option(d)["score"] == 65.0

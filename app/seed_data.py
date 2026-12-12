@@ -1,21 +1,22 @@
 """MessMind seed data — eateries, mess timetable, weekday habits, demo scenarios.
 
-PROVENANCE (researched 11 Dec 2026, public listings only):
-- VERIFIED prices carry their source in the comment above each shop.
-- APPROX means the price comes from the chain's menu elsewhere or a
-  review, not this outlet's own list — usable, but say so on a slide.
-- ESTIMATE means no current public price was found; the figure is a
-  conservative placeholder inside the listing's stated range. The
-  CUSAT Restaurant menu is the only ESTIMATE block — verify on foot
-  (2 min from the SOE gate) before presenting those prices as fact.
-- Walk times are estimates from map distance at 5 km/h + ~25% for real
-  roads; auto times are rough (Kalamassery traffic varies).
+PROVENANCE (Google Maps menu research, 12 Dec 2026 — full notes in
+~/workspace/cusat-restaurants-gmaps-2026-12-12.md):
+- Every price in the live catalog was read from the outlet's own
+  Google Maps menu section or menu-card photo. Per-shop comments give
+  the source and photo date. Combo dishes (bread + curry) are priced
+  as the sum of their verified components and named with both parts.
+- Hotel Sree Aryaas and Grill B are PERMANENTLY CLOSED on Maps and
+  are not in the live catalog. Thaal Kitchen is excluded: its Maps
+  menu prices could not be reliably transcribed, so nothing is
+  guessed. Pathirakozhi (~2.5 km) is excluded as too far to walk;
+  Navya Bake Shop is snacks-only, not a meal shop; Al Fouz Bakery
+  has no readable prices. None of these are seeded.
+- Walk times are estimates from map distance at 5 km/h + ~25% for
+  real roads; auto times/fares are rough (Kalamassery traffic varies).
+  Opening hours are the Maps closing times where known; opening
+  times and meal windows are typical hours, marked per shop.
 - The mess timetable is the real Sagar mess menu (photo, 12 Dec 2026).
-- Shops with no verifiable prices at all (CAFE CUSAT, Pathirakozhi,
-  Grill B, Navya Bake Shop, Al Fouz Bakery, Le Hayat, Falafil Dubai)
-  are NOT seeded — add them only after an on-foot price check.
-- No juice-corner entry: no standalone juice shop with a public menu
-  was found near campus.
 
 # open: meal -> [open minute of day, close minute of day]. A missing meal
 # means the shop does not serve it. speed: fast | medium | slow.
@@ -23,178 +24,254 @@ PROVENANCE (researched 11 Dec 2026, public listings only):
 # Never invent nutrition scores.
 """
 
+
+def _d(dish_id, name, price, veg, fried=False, heavy=False, protein=False):
+    return {"dish_id": dish_id, "name": name, "price": price, "veg": veg,
+            "fried": fried, "heavy": heavy, "protein": protein}
+
+
 # ---------------------------------------------------------------- catalog
 EATERIES = [
     {
-        # CUSAT Restaurant — campus canteen, University Road, inside campus.
-        # Hours 7:00 AM-9:30 PM (Skip Menu / Google listing). Prices ESTIMATE:
-        # old reviews quote meals Rs.25 / dosa Rs.20 (stale); listing range
-        # Rs.1-200/person. VERIFY ON FOOT before quoting these as fact.
+        # CUSAT Restaurant — campus canteen, inside campus, ~0.3-0.6 km.
+        # Prices VERIFIED: Google Maps menu-card photo, Jul 2026.
+        # Closes 9:30 PM. Combos sum verified components
+        # (chapathi Rs.8, porotta Rs.10, appam Rs.8, egg curry Rs.35,
+        # chicken curry Rs.60, veg stew Rs.35, kadala Rs.25).
         "id": "cusat_restaurant", "name": "CUSAT Restaurant",
-        "area": "University Road, inside campus", "walk_mins": 3, "auto_mins": 3, "auto_cost": 0,
+        "area": "Inside campus", "walk_mins": 3, "auto_mins": 3, "auto_cost": 0,
         "speed": "fast", "prep_mins": 6,
         "open": {"breakfast": [420, 630], "lunch": [660, 930], "dinner": [1050, 1290]},
         "menu": {
             "breakfast": [
-                {"dish_id": "cus_idli", "name": "Idli + Sambar", "price": 30, "veg": True, "fried": False, "heavy": False, "protein": False},
-                {"dish_id": "cus_masala_dosa", "name": "Masala Dosa", "price": 40, "veg": True, "fried": False, "heavy": False, "protein": False},
+                _d("cus_idli_kadala", "Idli + Kadala", 35, True, protein=True),
+                _d("cus_dosa_kadala", "Dosa + Kadala", 35, True, protein=True),
+                _d("cus_masala_dosa", "Masala Dosa", 45, True),
+                _d("cus_ghee_roast", "Ghee Roast", 40, True, fried=True),
+                _d("cus_appam_egg_curry", "Appam + Egg Curry", 43, False, protein=True),
+                _d("cus_egg_dosa", "Egg Dosa", 45, False, protein=True),
             ],
             "lunch": [
-                {"dish_id": "cus_veg_meals", "name": "Veg Meals", "price": 80, "veg": True, "fried": False, "heavy": False, "protein": False},
-                {"dish_id": "cus_egg_parotta", "name": "Egg Curry + Parotta", "price": 70, "veg": False, "fried": False, "heavy": False, "protein": True},
-                {"dish_id": "cus_chicken_rice", "name": "Chicken Curry + Rice", "price": 110, "veg": False, "fried": False, "heavy": False, "protein": True},
+                _d("cus_meals", "Meals", 45, True),
+                _d("cus_chapathi_egg_curry", "Chapathi + Egg Curry", 43, False, protein=True),
+                _d("cus_appam_veg_stew", "Appam + Veg Stew", 43, True),
+                _d("cus_porotta_chicken_curry", "Porotta + Chicken Curry", 70, False, protein=True),
+                _d("cus_chicken_biriyani", "Chicken Biriyani", 100, False, heavy=True, protein=True),
+                _d("cus_veg_biriyani", "Veg Biriyani", 80, True, heavy=True),
+                _d("cus_egg_biriyani", "Egg Biriyani", 80, False, heavy=True, protein=True),
+                _d("cus_veg_fried_rice", "Veg Fried Rice", 90, True, fried=True),
+                _d("cus_egg_fried_rice", "Egg Fried Rice", 100, False, fried=True, protein=True),
+                _d("cus_chicken_fried_rice", "Chicken Fried Rice", 110, False, fried=True, protein=True),
+                _d("cus_chicken_noodles", "Chicken Noodles", 110, False, protein=True),
+                _d("cus_paneer_chapathi", "Paneer Butter Masala + Chapathi", 118, True, heavy=True, protein=True),
+                _d("cus_chilli_chicken_porotta", "Chilli Chicken + Porotta", 130, False, fried=True, protein=True),
+                _d("cus_butter_chicken_porotta", "Butter Chicken + Porotta", 140, False, heavy=True, protein=True),
             ],
             "dinner": [
-                {"dish_id": "cus_chapati_dal", "name": "Chapati + Dal Curry", "price": 50, "veg": True, "fried": False, "heavy": False, "protein": False},
-                {"dish_id": "cus_egg_parotta_d", "name": "Egg Curry + Parotta", "price": 70, "veg": False, "fried": False, "heavy": False, "protein": True},
+                _d("cus_chapathi_kadala_d", "Chapathi + Kadala", 33, True, protein=True),
+                _d("cus_chapathi_egg_curry_d", "Chapathi + Egg Curry", 43, False, protein=True),
+                _d("cus_appam_veg_stew_d", "Appam + Veg Stew", 43, True),
+                _d("cus_porotta_chicken_curry_d", "Porotta + Chicken Curry", 70, False, protein=True),
+                _d("cus_masala_dosa_d", "Masala Dosa", 45, True),
+                _d("cus_ghee_roast_d", "Ghee Roast", 40, True, fried=True),
+                _d("cus_chicken_biriyani_d", "Chicken Biriyani", 100, False, heavy=True, protein=True),
+                _d("cus_veg_biriyani_d", "Veg Biriyani", 80, True, heavy=True),
+                _d("cus_egg_fried_rice_d", "Egg Fried Rice", 100, False, fried=True, protein=True),
+                _d("cus_chicken_noodles_d", "Chicken Noodles", 110, False, protein=True),
+                _d("cus_dal_fry_chapathi_d", "Dal Fry + Chapathi", 58, True, protein=True),
             ],
         },
     },
     {
-        # Al Taza — shawarma, South Kalamassery. Prices VERIFIED from the
-        # official menu, al-taza.com/menu, read 11 Dec 2026. Open till 12 AM.
-        "id": "al_taza", "name": "Al Taza",
-        "area": "South Kalamassery", "walk_mins": 20, "auto_mins": 5, "auto_cost": 25,
-        "speed": "medium", "prep_mins": 10,
-        "open": {"lunch": [690, 960], "dinner": [1050, 1320]},
-        "menu": {
-            "lunch": [
-                {"dish_id": "taza_normal_shawarma", "name": "Normal Chicken Shawarma", "price": 155, "veg": False, "fried": False, "heavy": False, "protein": True},
-                {"dish_id": "taza_veg_roll", "name": "Veg Roll", "price": 110, "veg": True, "fried": False, "heavy": False, "protein": False},
-                {"dish_id": "taza_paneer_roll", "name": "Paneer Roll", "price": 200, "veg": True, "fried": False, "heavy": False, "protein": True},
-            ],
-            "dinner": [
-                {"dish_id": "taza_normal_shawarma_d", "name": "Normal Chicken Shawarma", "price": 155, "veg": False, "fried": False, "heavy": False, "protein": True},
-                {"dish_id": "taza_full_meat", "name": "Full Meat Shawarma", "price": 200, "veg": False, "fried": False, "heavy": False, "protein": True},
-                {"dish_id": "taza_special", "name": "Al Taza Special Shawarma", "price": 230, "veg": False, "fried": False, "heavy": False, "protein": True},
-                {"dish_id": "taza_plate", "name": "Plate Shawarma", "price": 275, "veg": False, "fried": False, "heavy": True, "protein": True},
-            ],
-        },
-    },
-    {
-        # Kismath Restaurant — University Road. Prices VERIFIED from Justdial
-        # menu pages, read 11 Dec 2026 (same figures across many pages).
-        # Hours 11:00 AM-10:30 PM.
-        "id": "kismath", "name": "Kismath Restaurant",
-        "area": "University Road", "walk_mins": 15, "auto_mins": 4, "auto_cost": 20,
-        "speed": "medium", "prep_mins": 10,
-        "open": {"lunch": [660, 960], "dinner": [1050, 1350]},
-        "menu": {
-            "lunch": [
-                {"dish_id": "kis_butter_chicken", "name": "Butter Chicken", "price": 130, "veg": False, "fried": False, "heavy": True, "protein": True},
-                {"dish_id": "kis_egg_fried_rice", "name": "Egg Fried Rice", "price": 160, "veg": False, "fried": True, "heavy": False, "protein": True},
-                {"dish_id": "kis_chicken_noodles", "name": "Chicken Noodles", "price": 170, "veg": False, "fried": False, "heavy": False, "protein": True},
-            ],
-            "dinner": [
-                {"dish_id": "kis_butter_chicken_d", "name": "Butter Chicken", "price": 130, "veg": False, "fried": False, "heavy": True, "protein": True},
-                {"dish_id": "kis_garlic_chicken", "name": "Garlic Chicken", "price": 160, "veg": False, "fried": False, "heavy": False, "protein": True},
-                {"dish_id": "kis_schezwan_rice", "name": "Chicken Schezwan Fried Rice", "price": 190, "veg": False, "fried": True, "heavy": False, "protein": True},
-            ],
-        },
-    },
-    {
-        # Hotel Sree Aryaas — pure veg, NH-47 Kalamassery. Prices VERIFIED
-        # from Magicpin menu, read 11 Dec 2026. Hours unverified (typical
-        # South Indian hours used, marked here as estimated).
-        "id": "sree_aryaas", "name": "Hotel Sree Aryaas (Pure Veg)",
-        "area": "NH-47, Kalamassery", "walk_mins": 22, "auto_mins": 5, "auto_cost": 25,
+        # CAFE CUSAT — campus, ~0.5-0.8 km. Prices VERIFIED: Google Maps
+        # menu-card photo, Mar 2025 (older photo — recheck on foot when
+        # convenient). Open 8 AM-10 PM. Combos sum verified components
+        # (breads Rs.10, egg curry/kadala/green peas Rs.25).
+        "id": "cafe_cusat", "name": "CAFE CUSAT",
+        "area": "Inside campus", "walk_mins": 8, "auto_mins": 4, "auto_cost": 0,
         "speed": "medium", "prep_mins": 8,
-        "open": {"breakfast": [390, 630], "lunch": [660, 930], "dinner": [1050, 1290]},
+        "open": {"breakfast": [480, 630], "lunch": [660, 930], "dinner": [1050, 1320]},
         "menu": {
             "breakfast": [
-                {"dish_id": "aryaas_masala_dosa", "name": "Masala Dosa", "price": 100, "veg": True, "fried": False, "heavy": False, "protein": False},
-                {"dish_id": "aryaas_plain_roast", "name": "Plain Roast", "price": 70, "veg": True, "fried": False, "heavy": False, "protein": False},
-                {"dish_id": "aryaas_vada", "name": "Uzhunnu Vada", "price": 20, "veg": True, "fried": True, "heavy": False, "protein": False},
+                _d("cafe_dosa_kadala", "Dosa + Kadala", 35, True, protein=True),
+                _d("cafe_appam_green_peas", "Appam + Green Peas", 35, True, protein=True),
+                _d("cafe_idli_kadala", "Idli + Kadala", 35, True, protein=True),
+                _d("cafe_masala_dosa", "Masala Dosa", 40, True),
+                _d("cafe_ghee_roast", "Ghee Roast", 30, True, fried=True),
+                _d("cafe_egg_dosa", "Egg Dosa", 26, False, protein=True),
+                _d("cafe_puri_masala", "Puri-Masala", 41, True, fried=True),
             ],
             "lunch": [
-                {"dish_id": "aryaas_veg_biriyani", "name": "Veg Biryani", "price": 90, "veg": True, "fried": False, "heavy": True, "protein": False},
-                {"dish_id": "aryaas_masala_dosa_l", "name": "Masala Dosa", "price": 100, "veg": True, "fried": False, "heavy": False, "protein": False},
-                {"dish_id": "aryaas_chapati", "name": "1 Chapati", "price": 17, "veg": True, "fried": False, "heavy": False, "protein": False},
+                _d("cafe_meals", "Meals", 40, True),
+                _d("cafe_porotta_egg_curry", "Porotta + Egg Curry", 35, False, protein=True),
+                _d("cafe_dosa_kadala_l", "Dosa + Kadala", 35, True, protein=True),
+                _d("cafe_chicken_biriyani", "Chicken Biriyani", 80, False, heavy=True, protein=True),
+                _d("cafe_veg_fried_rice", "Veg Fried Rice", 80, True, fried=True),
+                _d("cafe_egg_fried_rice", "Egg Fried Rice", 100, False, fried=True, protein=True),
+                _d("cafe_chicken_fried_rice", "Chicken Fried Rice", 120, False, fried=True, protein=True),
+                _d("cafe_egg_noodles", "Egg Noodles", 90, False, protein=True),
+                _d("cafe_veg_noodles", "Veg Noodles", 80, True),
+                _d("cafe_chicken_noodles", "Chicken Noodles", 120, False, protein=True),
+                _d("cafe_kothu_porotta_chicken", "Kothu Porotta Chicken", 100, False, fried=True, protein=True),
+                _d("cafe_chilli_chicken_porotta", "Chilli Chicken + Porotta", 110, False, fried=True, protein=True),
             ],
             "dinner": [
-                {"dish_id": "aryaas_ghee_roast", "name": "Ghee Roast Dosa", "price": 90, "veg": True, "fried": True, "heavy": False, "protein": False},
-                {"dish_id": "aryaas_chapati_d", "name": "1 Chapati", "price": 17, "veg": True, "fried": False, "heavy": False, "protein": False},
-                {"dish_id": "aryaas_paneer_butter", "name": "Paneer Butter Masala", "price": 140, "veg": True, "fried": False, "heavy": True, "protein": True},
+                _d("cafe_porotta_egg_curry_d", "Porotta + Egg Curry", 35, False, protein=True),
+                _d("cafe_appam_green_peas_d", "Appam + Green Peas", 35, True, protein=True),
+                _d("cafe_dosa_kadala_d", "Dosa + Kadala", 35, True, protein=True),
+                _d("cafe_masala_dosa_d", "Masala Dosa", 40, True),
+                _d("cafe_chicken_biriyani_d", "Chicken Biriyani", 80, False, heavy=True, protein=True),
+                _d("cafe_kothu_porotta_egg_d", "Kothu Porotta Egg", 80, False, fried=True, protein=True),
+                _d("cafe_chilli_gobi_porotta_d", "Chilli Gobi + Porotta", 80, True, fried=True),
+                _d("cafe_gobi_manchurian_porotta_d", "Gobi Manchurian + Porotta", 80, True, fried=True),
             ],
         },
     },
     {
-        # Biriyani Souq — Malabar biriyani, right by campus (PMH, opposite
-        # Dream Valley Housings, CUSAT). Chicken Biriyani ~Rs.100 is
-        # APPROX: review-reported on Skip Menu, read 11 Dec 2026, not a
-        # printed menu price. Lunch only (dinner unverified).
+        # Biriyani Souq — opposite Dream Valley, ~0.5 km. Prices
+        # VERIFIED: Google Maps menu photo, Dec 2026. Hours not shown
+        # on Maps, so lunch only (dinner unverified).
         "id": "biriyani_souq", "name": "Biriyani Souq",
-        "area": "CUSAT, near campus", "walk_mins": 6, "auto_mins": 4, "auto_cost": 0,
-        "speed": "fast", "prep_mins": 12,
+        "area": "Opposite Dream Valley, CUSAT", "walk_mins": 6, "auto_mins": 4, "auto_cost": 20,
+        "speed": "medium", "prep_mins": 12,
         "open": {"lunch": [690, 930]},
         "menu": {
             "lunch": [
-                {"dish_id": "souq_chicken_biriyani", "name": "Chicken Biriyani", "price": 100, "veg": False, "fried": False, "heavy": True, "protein": True},
+                _d("souq_chicken_biriyani", "Chicken Biriyani", 120, False, heavy=True, protein=True),
+                _d("souq_beef_biriyani", "Beef Biriyani", 140, False, heavy=True, protein=True),
+                _d("souq_payyoli_biriyani", "Payyoli Chicken Fry Biriyani", 160, False, fried=True, heavy=True, protein=True),
             ],
         },
     },
     {
-        # Pallath Restaurant — HMT Road. Prices VERIFIED from Justdial menu,
-        # read 11 Dec 2026. Open until 1:30 AM.
-        "id": "pallath", "name": "Pallath Restaurant",
-        "area": "HMT Road, Kalamassery", "walk_mins": 30, "auto_mins": 7, "auto_cost": 30,
-        "speed": "medium", "prep_mins": 12,
-        "open": {"lunch": [690, 960], "dinner": [1050, 1410]},
-        "menu": {
-            "lunch": [
-                {"dish_id": "pal_egg_biriyani", "name": "Egg Biryani", "price": 160, "veg": False, "fried": False, "heavy": True, "protein": True},
-                {"dish_id": "pal_beef_biriyani", "name": "Beef Biryani", "price": 200, "veg": False, "fried": False, "heavy": True, "protein": True},
-            ],
-            "dinner": [
-                {"dish_id": "pal_beef_biriyani_d", "name": "Beef Biryani", "price": 200, "veg": False, "fried": False, "heavy": True, "protein": True},
-                {"dish_id": "pal_mutton_biriyani", "name": "Mutton Biryani", "price": 340, "veg": False, "fried": False, "heavy": True, "protein": True},
-                {"dish_id": "pal_egg_biriyani_d", "name": "Egg Biryani", "price": 160, "veg": False, "fried": False, "heavy": True, "protein": True},
-            ],
-        },
-    },
-    {
-        # Thaal Kitchen — Kerala + Arabian, Kalamassery. Prices APPROX:
-        # chain menu from Zomato (MG Road outlet), read 11 Dec 2026; the
-        # Kalamassery outlet's own prices are unverified and other sources
-        # list lower figures, so treat these as the high end.
-        "id": "thaal", "name": "Thaal Kitchen",
-        "area": "Kalamassery", "walk_mins": 18, "auto_mins": 5, "auto_cost": 25,
-        "speed": "medium", "prep_mins": 12,
-        "open": {"breakfast": [480, 630], "lunch": [660, 960], "dinner": [1050, 1320]},
-        "menu": {
-            "breakfast": [
-                {"dish_id": "thaal_thattu_dosa", "name": "Thattu Dosa", "price": 10, "veg": True, "fried": False, "heavy": False, "protein": False},
-            ],
-            "lunch": [
-                {"dish_id": "thaal_chicken_biriyani", "name": "Chicken Biriyani", "price": 280, "veg": False, "fried": False, "heavy": True, "protein": True},
-                {"dish_id": "thaal_veg_biriyani", "name": "Veg Biriyani", "price": 200, "veg": True, "fried": False, "heavy": True, "protein": False},
-                {"dish_id": "thaal_chicken_shawarma", "name": "Chicken Shawarma", "price": 220, "veg": False, "fried": False, "heavy": False, "protein": True},
-            ],
-            "dinner": [
-                {"dish_id": "thaal_alfaham", "name": "Alfaham Chicken (Normal)", "price": 250, "veg": False, "fried": False, "heavy": True, "protein": True},
-                {"dish_id": "thaal_chicken_biriyani_d", "name": "Chicken Biriyani", "price": 280, "veg": False, "fried": False, "heavy": True, "protein": True},
-                {"dish_id": "thaal_ghee_rice", "name": "Ghee Rice", "price": 140, "veg": True, "fried": False, "heavy": False, "protein": False},
-            ],
-        },
-    },
-    {
-        # Dindigul Thalappakatti — Kalamassery. Prices APPROX: chain-standard
-        # from Zomato (other outlets), read 11 Dec 2026; this outlet's own
-        # prices are unverified.
-        "id": "thalappakatti", "name": "Dindigul Thalappakatti",
-        "area": "Kalamassery", "walk_mins": 17, "auto_mins": 5, "auto_cost": 25,
-        "speed": "medium", "prep_mins": 12,
+        # Kismath Restaurant — CUSAT Junction, ~0.2-0.4 km. Prices
+        # VERIFIED: Google Maps menu section, read 12 Dec 2026.
+        # Closes 10 PM. Breads (Rs.15) have no verified curry prices to
+        # pair with, so only standalone rice/biriyani dishes are seeded.
+        "id": "kismath", "name": "Kismath Restaurant",
+        "area": "CUSAT Junction", "walk_mins": 5, "auto_mins": 4, "auto_cost": 20,
+        "speed": "medium", "prep_mins": 10,
         "open": {"lunch": [660, 960], "dinner": [1050, 1320]},
         "menu": {
             "lunch": [
-                {"dish_id": "tpk_chicken_biriyani", "name": "Thalappakatti Chicken Biryani", "price": 320, "veg": False, "fried": False, "heavy": True, "protein": True},
-                {"dish_id": "tpk_veg_biriyani", "name": "Veg Biryani", "price": 275, "veg": True, "fried": False, "heavy": True, "protein": False},
-                {"dish_id": "tpk_egg_biriyani", "name": "Egg Biryani", "price": 275, "veg": False, "fried": False, "heavy": True, "protein": True},
+                _d("kis_ghee_rice", "Ghee Rice", 110, True),
+                _d("kis_veg_biriyani", "Veg Biriyani", 150, True, heavy=True),
+                _d("kis_chicken_biriyani", "Chicken Biriyani", 160, False, heavy=True, protein=True),
+                _d("kis_beef_biriyani", "Beef Biriyani", 160, False, heavy=True, protein=True),
+                _d("kis_fish_biriyani", "Fish Biriyani", 180, False, heavy=True, protein=True),
             ],
             "dinner": [
-                {"dish_id": "tpk_chicken_biriyani_d", "name": "Thalappakatti Chicken Biryani", "price": 320, "veg": False, "fried": False, "heavy": True, "protein": True},
-                {"dish_id": "tpk_mutton_kola", "name": "Mutton Kola Biryani", "price": 350, "veg": False, "fried": False, "heavy": True, "protein": True},
-                {"dish_id": "tpk_veg_meals", "name": "Veg Meals", "price": 199, "veg": True, "fried": False, "heavy": False, "protein": False},
+                _d("kis_ghee_rice_d", "Ghee Rice", 110, True),
+                _d("kis_veg_biriyani_d", "Veg Biriyani", 150, True, heavy=True),
+                _d("kis_chicken_biriyani_d", "Chicken Biriyani", 160, False, heavy=True, protein=True),
+                _d("kis_beef_biriyani_d", "Beef Biriyani", 160, False, heavy=True, protein=True),
+                _d("kis_fish_biriyani_d", "Fish Biriyani", 180, False, heavy=True, protein=True),
+            ],
+        },
+    },
+    {
+        # Falafil Dubai — CUSAT Junction, ~0.5 km. Prices VERIFIED:
+        # Google Maps menu photo, read 12 Dec 2026. Closes 10:30 PM.
+        # Only breakfast items are itemised (Rs.10 each); wraps are a
+        # Rs.80-150 range with no per-item price, so breakfast only.
+        "id": "falafil_dubai", "name": "Falafil Dubai",
+        "area": "CUSAT Junction", "walk_mins": 7, "auto_mins": 4, "auto_cost": 20,
+        "speed": "fast", "prep_mins": 6,
+        "open": {"breakfast": [420, 630]},
+        "menu": {
+            "breakfast": [
+                _d("fal_dosa", "Dosa", 10, True),
+                _d("fal_appam", "Appam", 10, True),
+                _d("fal_idli", "Idli", 10, True),
+                _d("fal_puttu", "Puttu", 10, True),
+            ],
+        },
+    },
+    {
+        # Le Hayat — Alfiya Nagar, ~0.5-0.7 km. Prices VERIFIED: Google
+        # Maps menu-board photo, read 12 Dec 2026. Closes 12 AM;
+        # opening time not shown, typical biriyani hours assumed.
+        "id": "le_hayat", "name": "Le Hayat",
+        "area": "Alfiya Nagar", "walk_mins": 9, "auto_mins": 4, "auto_cost": 20,
+        "speed": "medium", "prep_mins": 10,
+        "open": {"lunch": [690, 960], "dinner": [1050, 1440]},
+        "menu": {
+            "lunch": [
+                _d("hayat_chicken_biriyani", "Chicken Biriyani", 120, False, heavy=True, protein=True),
+                _d("hayat_beef_biriyani", "Beef Biriyani", 140, False, heavy=True, protein=True),
+            ],
+            "dinner": [
+                _d("hayat_chicken_biriyani_d", "Chicken Biriyani", 120, False, heavy=True, protein=True),
+                _d("hayat_beef_biriyani_d", "Beef Biriyani", 140, False, heavy=True, protein=True),
+            ],
+        },
+    },
+    {
+        # Al Taza — Kalamassery, ~0.8-1.0 km. Prices VERIFIED: Google
+        # Maps menu section, read 12 Dec 2026. Closes 12 AM. Only the
+        # four verified shawarmas are seeded (older roll/plate items
+        # dropped as unverified on Maps).
+        "id": "al_taza", "name": "Al Taza",
+        "area": "Kalamassery", "walk_mins": 12, "auto_mins": 5, "auto_cost": 25,
+        "speed": "medium", "prep_mins": 10,
+        "open": {"lunch": [690, 960], "dinner": [1050, 1440]},
+        "menu": {
+            "lunch": [
+                _d("taza_chicken_shawarma", "Chicken Shawarma", 155, False, protein=True),
+                _d("taza_beef_shawarma", "Beef Shawarma", 180, False, protein=True),
+                _d("taza_special_shawarma", "Special Shawarma", 200, False, protein=True),
+                _d("taza_al_taza_shawarma", "Al Taza Shawarma", 230, False, protein=True),
+            ],
+            "dinner": [
+                _d("taza_chicken_shawarma_d", "Chicken Shawarma", 155, False, protein=True),
+                _d("taza_beef_shawarma_d", "Beef Shawarma", 180, False, protein=True),
+                _d("taza_special_shawarma_d", "Special Shawarma", 200, False, protein=True),
+                _d("taza_al_taza_shawarma_d", "Al Taza Shawarma", 230, False, protein=True),
+            ],
+        },
+    },
+    {
+        # Pallath Restaurant — HMT Road, ~1.2 km. Prices VERIFIED:
+        # Google Maps menu section, read 12 Dec 2026. Closes 12 AM.
+        "id": "pallath", "name": "Pallath Restaurant",
+        "area": "HMT Road, Kalamassery", "walk_mins": 16, "auto_mins": 7, "auto_cost": 30,
+        "speed": "medium", "prep_mins": 12,
+        "open": {"lunch": [690, 960], "dinner": [1050, 1440]},
+        "menu": {
+            "lunch": [
+                _d("pal_meals", "Meals", 105, True),
+                _d("pal_single_biryani", "Single Biryani", 150, False, heavy=True, protein=True),
+                _d("pal_meals_fish", "Meals With Fish", 175, False, protein=True),
+                _d("pal_kappa_beef", "Kappa Beef", 190, False, heavy=True, protein=True),
+                _d("pal_egg_biriyani", "Egg Biryani", 195, False, heavy=True, protein=True),
+                _d("pal_beef_biriyani", "Beef Biryani", 240, False, heavy=True, protein=True),
+                _d("pal_chicken_biriyani", "Chicken Biryani", 240, False, heavy=True, protein=True),
+            ],
+            "dinner": [
+                _d("pal_single_biryani_d", "Single Biryani", 150, False, heavy=True, protein=True),
+                _d("pal_kappa_beef_d", "Kappa Beef", 190, False, heavy=True, protein=True),
+                _d("pal_egg_biriyani_d", "Egg Biryani", 195, False, heavy=True, protein=True),
+                _d("pal_beef_biriyani_d", "Beef Biryani", 240, False, heavy=True, protein=True),
+                _d("pal_chicken_biriyani_d", "Chicken Biryani", 240, False, heavy=True, protein=True),
+            ],
+        },
+    },
+    {
+        # Dindigul Thalappakatti — Palarivattom, ~1.5-2 km. Prices
+        # VERIFIED: Google Maps menu section, read 12 Dec 2026 (only
+        # these two items were transcribed). Closes 11 PM.
+        "id": "thalappakatti", "name": "Dindigul Thalappakatti",
+        "area": "Palarivattom", "walk_mins": 20, "auto_mins": 6, "auto_cost": 30,
+        "speed": "medium", "prep_mins": 12,
+        "open": {"lunch": [660, 960], "dinner": [1050, 1380]},
+        "menu": {
+            "lunch": [
+                _d("tpk_chicken_biriyani", "Chicken Biryani", 290, False, heavy=True, protein=True),
+                _d("tpk_mutton_biriyani", "Mutton Biryani", 390, False, heavy=True, protein=True),
+            ],
+            "dinner": [
+                _d("tpk_chicken_biriyani_d", "Chicken Biryani", 290, False, heavy=True, protein=True),
+                _d("tpk_mutton_biriyani_d", "Mutton Biryani", 390, False, heavy=True, protein=True),
             ],
         },
     },
@@ -247,9 +324,10 @@ MESS_TIMETABLE = {
 }
 
 # ---------------------------------------------------------------- weekday habits (seeded)
-# Which meals are usually eaten OUT, and the typical spend — now priced
-# from the real catalog: Monday/Thursday dinner-out is usually the ~Rs.100
-# Biriyani Souq biriyani; Friday/Saturday dinner-out is usually Al Taza
+# Which meals are usually eaten OUT, and the typical spend — priced
+# from the verified catalog (12 Dec 2026): Monday/Thursday dinner-out
+# is usually a Rs.100 chicken biriyani (CUSAT Restaurant; CAFE CUSAT
+# is Rs.80); Friday/Saturday dinner-out is usually Al Taza chicken
 # shawarma (Rs.155); Saturday lunch-out is usually a ~Rs.100 biriyani.
 # The LLM layer is meant to learn these from real meal history; seeds are
 # the starting point and are shown as such.
@@ -273,7 +351,10 @@ WEEKDAY_HABITS = {
 # lunch honestly has no fitting pick at a Rs.7 cap. Breakfast keeps
 # every number above identical and the mess pick real.
 # Thursday Rs.190 left, safe Rs.47, dinner reserve Rs.100 no longer fits.
-# Wednesday rush cap Rs.84, class at 2, Aryaas chapati tight by auto.
+# Wednesday rush cap Rs.84, class at 1:50 (25 mins): only the campus
+# canteen fits, tight with 1 min to spare; everything else is late
+# or over the group cap. (Sree Aryaas, the old rush pick, is
+# permanently closed — removed from the catalog 12 Dec 2026.)
 SCENARIOS = {
     "monday": {
         "label": "Monday Fresh",
@@ -296,10 +377,10 @@ SCENARIOS = {
         "week_start": "2026-12-14",
         "weekly_allowance": 750,
         "confirmed_spent": 460,
-        "pending_commits": [{"shop_id": "sree_aryaas", "dish_id": "aryaas_masala_dosa", "amount": 100}],
+        "pending_commits": [{"shop_id": "cusat_restaurant", "dish_id": "cus_chicken_biriyani", "amount": 100}],
         "history": [
-            {"date": "2026-12-15", "meal": "lunch", "heavy": True, "cost": 200, "shop_id": "pallath"},
-            {"date": "2026-12-16", "meal": "dinner", "heavy": True, "cost": 280, "shop_id": "thaal"},
+            {"date": "2026-12-15", "meal": "lunch", "heavy": True, "cost": 240, "shop_id": "pallath"},
+            {"date": "2026-12-16", "meal": "dinner", "heavy": True, "cost": 290, "shop_id": "thalappakatti"},
         ],
         "next_class_at": "2026-12-17T14:00:00",
         "squad": [
@@ -316,9 +397,9 @@ SCENARIOS = {
         "confirmed_spent": 330,
         "pending_commits": [],
         "history": [
-            {"date": "2026-12-15", "meal": "lunch", "heavy": True, "cost": 200, "shop_id": "pallath"},
+            {"date": "2026-12-15", "meal": "lunch", "heavy": True, "cost": 240, "shop_id": "pallath"},
         ],
-        "next_class_at": "2026-12-16T14:00:00",
+        "next_class_at": "2026-12-16T13:50:00",
         "squad": [
             {"name": "Rahul", "cap": 120, "source": "live", "set_days_ago": 0, "veg": False, "no_deep_fried": False},
             {"name": "Arjun", "cap": 80, "source": "dated", "set_days_ago": 4, "veg": True, "no_deep_fried": False},

@@ -36,7 +36,7 @@ def test_chat_cheaper_honest_when_already_cheapest(monkeypatch):
     # Thursday: cap Rs.0, so the engine's top pick is the Rs.0 mess,
     # already the cheapest possible, and "cheaper" must say so, not
     # invent one. (Rush used to serve here; since the 12 Dec scoring
-    # rebalance rush headlines the Rs.42 Aryaas chapati instead.)
+    # rebalance rush headlines the campus canteen instead.)
     monkeypatch.setattr(llm, "understand_chat", _stub("cheaper"))
     before = client.get("/api/today", params={"scenario": "thursday"}).json()
     assert before["recommendation"]["landed_cost"] == 0
@@ -85,12 +85,12 @@ def test_chat_act_cheaper_swaps_to_cheapest():
 
 
 def test_chat_skip_rush_pick_repicks_mess(monkeypatch):
-    # Since the 12 Dec scoring rebalance, rush headlines the Aryaas
-    # chapati (tight by auto) with mess as fallback; skipping it must
-    # surface the mess, not the same chapati again.
+    # Rush headlines the campus canteen (only shop that fits the
+    # 25-min break) with mess as fallback; skipping it must surface
+    # the mess, not the same canteen pick again.
     monkeypatch.setattr(llm, "understand_chat", _stub("skip"))
     before = client.get("/api/today", params={"scenario": "rush"}).json()
-    assert before["recommendation"]["shop_id"] == "sree_aryaas"
+    assert before["recommendation"]["shop_id"] == "cusat_restaurant"
     r = client.post("/api/chat", json={"message": "i dont feel like eating that",
                                        "scenario": "rush"})
     assert r.status_code == 200, r.text

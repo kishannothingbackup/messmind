@@ -87,25 +87,25 @@ narration polish and the live benchmark baselines. Without it, templates
 answer and the baselines report pending. The engine never waits on the
 model and the model never invents a shop, price, or budget number.
 
-## Data — provenance (11 Dec 2026)
+## Data — provenance (12 Dec 2026)
 
 `app/seed_data.py` holds the eatery catalog, mess timetable, weekday
-habits and demo scenarios. The catalog is now **real CUSAT eateries**
-researched from public listings (Skip Menu, Justdial, Magicpin, Zomato,
-al-taza.com) — see the per-shop comments in the file for the source of
-every price. Three honesty tiers:
-
-- **Verified** — the outlet's own menu or a consistent aggregator
-  listing (Al Taza, Kismath, Hotel Sree Aryaas, Pallath).
-- **Approximate** — chain menu from another outlet, or review-reported
-  (Thaal Kitchen, Dindigul Thalappakatti, Biriyani Souq's ~₹100 biriyani).
-- **Estimate** — no current public price found; conservative figure
-  inside the listing's range (CUSAT Restaurant only — verify on foot).
+habits and demo scenarios. Every live-catalog price was read from the
+outlet's own **Google Maps menu section or menu-card photo** on
+12 Dec 2026 (research notes:
+`~/workspace/cusat-restaurants-gmaps-2026-12-12.md`); per-shop
+comments in the file give the source and photo date. Combo dishes
+(bread + curry) are priced as the sum of verified components.
+Catalog: CUSAT Restaurant, CAFE CUSAT (menu photo Mar 2025 — oldest
+source), Biriyani Souq, Kismath, Falafil Dubai (breakfast only),
+Le Hayat, Al Taza, Pallath, Dindigul Thalappakatti. Excluded, not
+guessed: Hotel Sree Aryaas and Grill B (permanently closed on Maps),
+Thaal Kitchen (menu prices not reliably transcribed), Pathirakozhi
+(~2.5 km, too far to walk), Navya Bake Shop (snacks only), Al Fouz
+Bakery (no readable prices).
 
 The **mess timetable** is the real Sagar mess menu (photo, 12 Dec
-2026; serving times in `seed_data.py`). Still not real: seven shops
-found but unpriced (CAFE CUSAT, Pathirakozhi, Grill B, Navya Bake Shop,
-Al Fouz Bakery, Le Hayat, Falafil Dubai). No juice-corner entry exists:
+2026; serving times in `seed_data.py`). No juice-corner entry exists:
 no standalone juice shop with a public menu was found near campus.
 
 ## Deploy (Vercel)
@@ -138,7 +138,6 @@ engine only ever recommends real shops from the catalog.
 ## Known limits (honest)
 
 - Habits are seeded; LLM inference from real history is stubbed.
-- Mess timetable is the real Sagar menu (12 Dec 2026 photo);
-  CUSAT Restaurant prices are estimates until checked on foot.
-- Thaal Kitchen / Thalappakatti prices are chain prices, not this
-  outlet's own list; Biriyani Souq's ₹100 is review-reported.
+- Mess timetable is the real Sagar menu (12 Dec 2026 photo).
+- Catalog prices are Google Maps menu prices (12 Dec 2026); CAFE
+  CUSAT's menu photo is from Mar 2025, the oldest source.
