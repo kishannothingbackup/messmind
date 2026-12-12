@@ -130,8 +130,8 @@
   .hero-eyebrow .sep{color:var(--choco-muted);font-weight:700;text-transform:none;letter-spacing:0}
   .hero h2{font-weight:900;font-size:clamp(1.95rem,3.8vw,2.95rem);line-height:1.07;letter-spacing:-.015em;margin:0 0 8px}
   .hero .shop{font-size:1.05rem;font-weight:900;color:var(--orange);margin:0 0 8px}
-  .hero .explain{color:var(--choco-muted);line-height:1.55;margin:0 0 14px;max-width:36rem;font-weight:600}
-  .reasons{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+  .hero .explain{color:var(--choco-muted);font-size:.92rem;line-height:1.45;margin:0 0 12px;max-width:36rem;font-weight:600}
+  .reasons{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
   .reasons span{background:rgba(255,243,226,.13);box-shadow:inset 0 1px 0 rgba(255,255,255,.22);
     border-radius:999px;padding:7px 14px;font-size:.84rem;font-weight:800}
   .hero-actions{display:flex;flex-wrap:wrap;gap:12px}
@@ -151,6 +151,7 @@
   .price-card .amt small{display:block;font-size:.68rem;font-weight:900;color:var(--muted);letter-spacing:.06em;text-transform:uppercase;margin-top:5px}
   .price-card .meta{color:var(--muted);font-size:.87rem;line-height:1.45;font-weight:700}
   .price-card .meta b{color:var(--ink)}
+  .price-card .meta .note{font-size:.76rem}
   @keyframes flash{0%{box-shadow:0 0 0 0 rgba(246,196,83,0)}25%{box-shadow:0 0 0 5px rgba(246,196,83,.9)}100%{box-shadow:inset 0 2px 0 rgba(255,220,180,.18),0 30px 54px -26px rgba(58,33,19,.65)}}
   .hero.flash{animation:flash 1.1s ease}
   @media (max-width:860px){
@@ -169,7 +170,7 @@
     .price-card .amt{font-size:1.45rem}
     .hero-main{text-align:center}
     .hero-eyebrow,.reasons,.hero-actions{justify-content:center}
-    .hero .explain{margin-left:auto;margin-right:auto;font-size:.95rem}
+    .hero .explain{margin-left:auto;margin-right:auto;font-size:.9rem}
     .hero-actions .btn{flex:1;padding:0 14px}
   }
 
@@ -441,6 +442,29 @@ function inr(n){ return "\u20B9" + Number(n).toLocaleString("en-IN"); }
 function clean(s){ return String(s == null ? "" : s).replace(/Rs\.\s*/g, "\u20B9"); }
 function cap(s){ s = String(s || ""); return s.charAt(0).toUpperCase() + s.slice(1); }
 function keyOf(o){ return o.dish_id || (o.shop_id + "|" + o.dish); }
+/* Hero card only: the price badge already carries price, travel mode and
+   availability, so drop chips that repeat those; keep tags like veg/light. */
+function heroChips(reasons){
+  return (reasons || []).filter(function(r){
+    var s = clean(r);
+    if (/unverified/i.test(s)) return false;
+    if (/\/head/i.test(s) || /^\s*\u20B9/.test(s)) return false;
+    return true;
+  });
+}
+/* One concise line: first sentence only, cut at a word boundary if long. */
+function shortExplain(text){
+  var s = clean(text || "").replace(/\s+/g, " ").trim();
+  var m = s.match(/^.*?[.!?](?=\s|$)/);
+  if (m) s = m[0];
+  if (s.length > 88){
+    s = s.slice(0, 85);
+    var cut = s.lastIndexOf(" ");
+    if (cut > 40) s = s.slice(0, cut);
+    s = s.replace(/[\s,;:]+$/, "") + "\u2026";
+  }
+  return s;
+}
 
 function fetchJSON(url, ms){
   return new Promise(function(resolve, reject){
@@ -536,15 +560,19 @@ function renderHero(flash){
   $("heroWhen").textContent = whenLabel(d);
   $("heroDish").textContent = c.dish || c.shop_name;
   $("heroShop").textContent = c.shop_name + (c.type === "mess" ? " — already paid for" : "");
-  $("heroExplain").textContent = clean(d.explanation || "");
-  $("heroReasons").innerHTML = (c.reasons || []).map(function(r){
+  var explain = shortExplain(d.explanation || "");
+  $("heroExplain").textContent = explain;
+  $("heroExplain").classList.toggle("hidden", !explain);
+  var chips = heroChips(c.reasons);
+  $("heroReasons").innerHTML = chips.map(function(r){
     return "<span>" + esc(clean(r)) + "</span>"; }).join("");
+  $("heroReasons").classList.toggle("hidden", chips.length === 0);
   $("heroPrice").textContent = inr(c.landed_cost);
   $("heroMeta").innerHTML =
     "<b>" + esc(c.travel_mins) + " min</b> " + esc(c.travel_mode || "") + "<br />" +
     "cap <b>" + inr(d.budget.meal_cap) + "</b> a head" +
-    (c.tight ? "<br />tight on time" : "") +
-    (c.unverified ? "<br />availability unverified" : "");
+    (c.tight ? "<br /><span class=\"note\">tight on time</span>" : "") +
+    (c.unverified ? "<br /><span class=\"note\">availability unverified</span>" : "");
   var btn = $("commitBtn");
   if (state.committed && keyOf(state.committed) === keyOf(c)){
     btn.textContent = "Committed \u2713 " + inr(c.landed_cost);
