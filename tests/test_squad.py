@@ -1,4 +1,4 @@
-"""Squad-by-email tests: no seeded friends, live caps from the
+"""Squad-by-username tests: no seeded friends, live caps from the
 friend's own week, group cap in the snapshot/decision.
 
 Each test registers its own users so shared demo state cannot leak
@@ -27,13 +27,13 @@ _counter = [0]
 
 def _register(name="Squad Tester"):
     _counter[0] += 1
-    email = f"squad{_counter[0]}@test.dev"
+    username = f"squad{_counter[0]}"
     r = client.post("/api/auth/register",
-                    json={"email": email, "password": "secret123",
+                    json={"username": username, "password": "secret123",
                           "name": name})
     assert r.status_code == 200, r.text
     body = r.json()
-    return {"email": email, "id": body["user"]["id"],
+    return {"username": username, "id": body["user"]["id"],
             "headers": {"Authorization": f"Bearer {body['token']}"}}
 
 
@@ -64,16 +64,16 @@ def test_new_user_squad_is_empty():
     assert r.json() == []          # no seeded Arjun/Rahul
 
 
-def test_add_friend_by_email_happy_path():
+def test_add_friend_by_username_happy_path():
     me, friend = _register("Me"), _register("Friend One")
     _set_week(friend["id"], 1400, veg=True)
     # Case/whitespace-insensitive lookup.
     r = client.post("/api/squad/friend", headers=me["headers"],
-                    json={"email": f"  {friend['email'].upper()} "})
+                    json={"username": f"  {friend['username'].upper()} "})
     assert r.status_code == 200, r.text
     member = r.json()
     assert member["name"] == "Friend One"
-    assert member["email"] == friend["email"]
+    assert member["username"] == friend["username"]
     assert member["linked"] is True and member["source"] == "live"
     assert member["veg"] is True
     assert member["cap"] == _expected_live_cap(1400)
@@ -81,28 +81,28 @@ def test_add_friend_by_email_happy_path():
     assert [m["id"] for m in squad] == [member["id"]]
 
 
-def test_add_friend_unknown_email_404():
+def test_add_friend_unknown_username_404():
     me = _register()
     r = client.post("/api/squad/friend", headers=me["headers"],
-                    json={"email": "nobody@test.dev"})
+                    json={"username": "nobody_here"})
     assert r.status_code == 404
-    assert r.json()["detail"] == "No MessMind account with that email"
+    assert r.json()["detail"] == "No MessMind account with that username"
 
 
 def test_add_friend_self_400():
     me = _register()
     r = client.post("/api/squad/friend", headers=me["headers"],
-                    json={"email": me["email"]})
+                    json={"username": me["username"]})
     assert r.status_code == 400
 
 
 def test_add_friend_duplicate_400():
     me, friend = _register(), _register()
     ok = client.post("/api/squad/friend", headers=me["headers"],
-                     json={"email": friend["email"]})
+                     json={"username": friend["username"]})
     assert ok.status_code == 200, ok.text
     r = client.post("/api/squad/friend", headers=me["headers"],
-                    json={"email": friend["email"]})
+                    json={"username": friend["username"]})
     assert r.status_code == 400
     assert r.json()["detail"] == "Already in your squad"
 
@@ -111,7 +111,7 @@ def test_live_cap_reflects_friend_week():
     me, friend = _register(), _register()
     _set_week(friend["id"], 700)
     client.post("/api/squad/friend", headers=me["headers"],
-                json={"email": friend["email"]})
+                json={"username": friend["username"]})
     cap1 = client.get("/api/squad", headers=me["headers"]).json()[0]["cap"]
     assert cap1 == _expected_live_cap(700)
     # Friend's allowance changes -> cap follows without re-adding.
@@ -124,7 +124,7 @@ def test_live_cap_reflects_friend_week():
 def test_delete_member_and_ownership():
     me, friend, other = _register(), _register(), _register()
     member = client.post("/api/squad/friend", headers=me["headers"],
-                         json={"email": friend["email"]}).json()
+                         json={"username": friend["username"]}).json()
     # Someone else cannot delete my member.
     r = client.delete(f"/api/squad/{member['id']}",
                       headers=other["headers"])
@@ -141,7 +141,7 @@ def test_snapshot_group_cap_uses_friend_live_cap():
     _set_week(me["id"], 7000)        # my own cap is generous
     _set_week(friend["id"], 350)     # friend's live cap is tight
     client.post("/api/squad/friend", headers=me["headers"],
-                json={"email": friend["email"]})
+                json={"username": friend["username"]})
     db = store.session()
     try:
         user = db.query(store.User).filter_by(id=me["id"]).first()
@@ -175,5 +175,24 @@ def test_manual_dated_member_still_works():
     assert len(squad) == 1
     assert squad[0]["name"] == "Manual Mate"
     assert squad[0]["cap"] == 90
-    assert squad[0]["email"] is None and squad[0]["linked"] is False
+    assert squad[0]["username"] is None and squad[0]["linked"] is False
     assert isinstance(squad[0]["id"], int)
+
+
+def test_add_friend_legacy_email_key_still_works():
+    """Pre-username accounts (email only) can still be added via the
+    legacy {email} key; their member username is null."""
+    me = _register()
+    db = store.session()
+    try:
+        legacy = store.User(id="legacyfriend1", email="old@test.dev",
+                            name="Old Timer")
+        db.add(legacy)
+        db.commit()
+    finally:
+        db.close()
+    r = client.post("/api/squad/friend", headers=me["headers"],
+                    json={"email": "OLD@test.dev"})
+    assert r.status_code == 200, r.text
+    assert r.json()["linked"] is True
+    assert r.json()["username"] is None

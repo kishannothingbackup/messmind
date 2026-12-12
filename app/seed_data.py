@@ -323,4 +323,4 @@ SCENARIOS = {
 }
 
 # No DEFAULT_SQUAD: real users start with an empty squad and add
-# friends by registered email. Scenario squads above are demo states.
+# friends by registered username. Scenario squads above are demo states.

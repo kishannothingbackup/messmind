@@ -20,6 +20,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import benchmark as bench
@@ -61,7 +62,8 @@ class SquadIn(BaseModel):
 
 
 class FriendIn(BaseModel):
-    email: str
+    username: str | None = None
+    email: str | None = None  # legacy key; treated as a username lookup
 
 
 class BlindIn(BaseModel):
@@ -119,13 +121,13 @@ class ChatIn(BaseModel):
 
 
 class RegisterIn(BaseModel):
-    email: str
+    username: str
     password: str
-    name: str = "Kishan"
+    name: str | None = None
 
 
 class LoginIn(BaseModel):
-    email: str
+    username: str
     password: str
 
 
@@ -730,7 +732,7 @@ def onboarding(body: OnboardingIn, db: Session = Depends(get_db),
 def _profile_payload(user) -> dict:
     return {
         "name": user.name,
-        "email": user.email,
+        "username": user.username,
         "weekly_allowance": user.weekly_allowance,
         "veg": bool(user.veg),
         "no_deep_fried": bool(user.no_deep_fried),
@@ -859,14 +861,18 @@ def get_squad(db: Session = Depends(get_db),
 @app.post("/api/squad/friend")
 def add_friend(body: FriendIn, db: Session = Depends(get_db),
                user_id: str = Depends(get_current_user)):
-    """Add a real registered user to the squad by email. Their cap
+    """Add a real registered user to the squad by username. Their cap
     and veg flags are then read live from their own week/profile."""
     store.get_or_create_user(db, user_id)
-    email = body.email.strip().lower()
-    friend = (db.query(store.User)
-              .filter(func.lower(store.User.email) == email).first())
+    identifier = (body.username or body.email or "").strip()
+    friend = store.user_by_username(db, identifier) if identifier else None
+    if not friend and "@" in identifier:
+        # Legacy email key for pre-username accounts.
+        friend = (db.query(store.User)
+                  .filter(func.lower(store.User.email)
+                          == identifier.lower()).first())
     if not friend:
-        raise HTTPException(404, "No MessMind account with that email")
+        raise HTTPException(404, "No MessMind account with that username")
     if friend.id == user_id:
         raise HTTPException(400, "You cannot add yourself")
     if db.query(store.SquadMember).filter_by(
@@ -875,7 +881,7 @@ def add_friend(body: FriendIn, db: Session = Depends(get_db),
     now = store.now_ist()
     member = store.SquadMember(
         user_id=user_id, friend_user_id=friend.id,
-        name=friend.name or email.split("@")[0],
+        name=friend.name or friend.username,
         cap=store.live_cap_for(db, friend, now),
         source="live", set_days_ago=0,
         veg=bool(friend.veg), no_deep_fried=bool(friend.no_deep_fried))
@@ -939,33 +945,49 @@ def ping(body: PingIn, db: Session = Depends(get_db)):
     return {"ok": True, "shop_id": body.shop_id, "status": body.status}
 
 
+_USERNAME_RE = re.compile(r"^[A-Za-z0-9_.]{3,30}$")
+
+
+def _user_payload(user) -> dict:
+    return {"id": user.id, "username": user.username, "name": user.name}
+
+
 @app.post("/api/auth/register")
 def register(body: RegisterIn, db: Session = Depends(get_db)):
-    """Create an account. The demo user keeps working without one."""
-    email = body.email.strip().lower()
-    if "@" not in email or len(body.password) < 6:
-        raise HTTPException(400, "a valid email and a 6+ character password")
-    if db.query(store.User).filter_by(email=email).first():
-        raise HTTPException(400, "an account with this email already exists")
-    user = store.User(id=secrets.token_hex(8), email=email,
+    """Create an account: username + password, no verification.
+    The demo user keeps working without one."""
+    username = body.username.strip()
+    if not _USERNAME_RE.match(username):
+        raise HTTPException(
+            422, "Username must be 3-30 characters: letters, numbers, "
+                 "underscore or dot")
+    if len(body.password) < 6:
+        raise HTTPException(422, "Password must be at least 6 characters")
+    if store.user_by_username(db, username):
+        raise HTTPException(409, "That username is taken")
+    name = (body.name or "").strip()[:80] or username
+    user = store.User(id=secrets.token_hex(8), username=username,
                       password_hash=store.hash_password(body.password),
-                      name=body.name)
+                      name=name)
     db.add(user)
-    db.commit()
-    # Empty squad at birth: friends join by registered email only.
+    try:
+        db.commit()
+    except IntegrityError:  # same username raced past the check above
+        db.rollback()
+        raise HTTPException(409, "That username is taken")
+    # Empty squad at birth: friends join by registered username only.
     token = store.create_token(db, user.id)
-    return {"token": token,
-            "user": {"id": user.id, "email": user.email, "name": user.name}}
+    return {"token": token, "user": _user_payload(user)}
 
 
 @app.post("/api/auth/login")
 def login(body: LoginIn, db: Session = Depends(get_db)):
-    user = db.query(store.User).filter_by(email=body.email.strip().lower()).first()
-    if not user or not store.verify_password(body.password, user.password_hash):
-        raise HTTPException(401, "wrong email or password")
+    user = store.user_by_username(db, body.username)
+    if not user or not store.verify_password(body.password,
+                                             user.password_hash):
+        raise HTTPException(401, "Wrong username or password")
     token = store.create_token(db, user.id)
-    return {"token": token,
-            "user": {"id": user.id, "email": user.email, "name": user.name}}
+    return {"token": token, "user": _user_payload(user)}
 
 
 @app.post("/api/auth/logout")
@@ -982,13 +1004,12 @@ def logout(db: Session = Depends(get_db),
 def me(db: Session = Depends(get_db),
        authorization: str | None = Header(default=None)):
     if not authorization:
-        return {"id": USER_ID, "email": None, "demo": True}
+        return {"id": USER_ID, "username": None, "demo": True}
     _, _, raw = authorization.partition(" ")
     user = store.user_for_token(db, raw) if raw else None
     if not user:
         raise HTTPException(401, "invalid or expired token")
-    return {"id": user.id, "email": user.email, "name": user.name,
-            "demo": False}
+    return {**_user_payload(user), "demo": False}
 
 
 @app.get("/api/benchmark")

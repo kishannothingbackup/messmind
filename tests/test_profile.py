@@ -30,9 +30,9 @@ _counter = [0]
 
 def _fresh_headers():
     _counter[0] += 1
-    email = f"profile{_counter[0]}@test.dev"
     r = client.post("/api/auth/register",
-                    json={"email": email, "password": "secret123",
+                    json={"username": f"profile{_counter[0]}",
+                          "password": "secret123",
                           "name": "Profile Tester"})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['token']}"}

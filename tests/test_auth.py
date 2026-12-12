@@ -22,33 +22,65 @@ from app.main import app  # noqa: E402
 client = TestClient(app)
 
 
-def _register(email, password="secret123"):
-    return client.post("/api/auth/register",
-                       json={"email": email, "password": password, "name": "Test"})
+def _register(username, password="secret123", name="Test"):
+    body = {"username": username, "password": password}
+    if name is not None:
+        body["name"] = name
+    return client.post("/api/auth/register", json=body)
 
 
-def _login(email, password="secret123"):
+def _login(username, password="secret123"):
     return client.post("/api/auth/login",
-                       json={"email": email, "password": password})
+                       json={"username": username, "password": password})
 
 
 def test_register_then_login_then_me():
-    r = _register("a@test.dev")
+    r = _register("alice")
     assert r.status_code == 200, r.text
-    assert r.json()["user"]["email"] == "a@test.dev"
-    token = r.json()["token"]
+    assert r.json()["user"]["username"] == "alice"
+    # Login is case-insensitive on the username.
+    login = _login("ALICE")
+    assert login.status_code == 200, login.text
+    token = login.json()["token"]
     me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
     assert me.status_code == 200
-    assert me.json()["email"] == "a@test.dev"
+    assert me.json()["username"] == "alice"
     assert me.json()["demo"] is False
+    profile = client.get("/api/profile",
+                         headers={"Authorization": f"Bearer {token}"})
+    assert profile.json()["username"] == "alice"
 
 
-def test_duplicate_register_rejected_and_bad_password_rejected():
-    assert _register("dup@test.dev").status_code == 200
-    assert _register("dup@test.dev").status_code == 400
-    assert _register("short@test.dev", "abc").status_code == 400
-    assert _login("dup@test.dev", "wrongpass").status_code == 401
-    assert _login("nobody@test.dev").status_code == 401
+def test_duplicate_username_any_case_is_409():
+    assert _register("dupuser").status_code == 200
+    r = _register("DupUser")
+    assert r.status_code == 409
+    assert r.json()["detail"] == "That username is taken"
+
+
+def test_invalid_username_and_short_password_are_422():
+    for bad in ("ab", "has space", "bad!name", "x" * 31, ""):
+        r = _register(bad)
+        assert r.status_code == 422, (bad, r.text)
+        assert "Username" in r.json()["detail"]
+    r = _register("shortpw", "abc")
+    assert r.status_code == 422
+    assert "Password" in r.json()["detail"]
+
+
+def test_wrong_password_and_unknown_username_same_401():
+    assert _register("carol").status_code == 200
+    wrong = _login("carol", "wrongpass")
+    unknown = _login("nobody_here")
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json()["detail"] == unknown.json()["detail"] == \
+        "Wrong username or password"
+
+
+def test_name_defaults_to_username():
+    r = _register("noname_user", name=None)
+    assert r.status_code == 200, r.text
+    assert r.json()["user"]["name"] == "noname_user"
 
 
 def test_invalid_token_is_401_not_demo():
@@ -60,14 +92,15 @@ def test_demo_still_works_without_a_token():
     r = client.get("/api/auth/me")
     assert r.status_code == 200
     assert r.json()["demo"] is True
+    assert r.json()["username"] is None
     r = client.get("/api/today?scenario=monday")
     assert r.status_code == 200
     assert r.json()["recommendation"]["type"] == "mess"
 
 
 def test_two_users_have_separate_weeks():
-    ta = _register("u1@test.dev").json()["token"]
-    tb = _register("u2@test.dev").json()["token"]
+    ta = _register("user_one").json()["token"]
+    tb = _register("user_two").json()["token"]
     ha = {"Authorization": f"Bearer {ta}"}
     hb = {"Authorization": f"Bearer {tb}"}
     # Seed Thursday's state onto user A only; user B must stay untouched.
@@ -82,7 +115,7 @@ def test_two_users_have_separate_weeks():
 
 
 def test_logout_revoke_token():
-    token = _register("bye@test.dev").json()["token"]
+    token = _register("bye_user").json()["token"]
     h = {"Authorization": f"Bearer {token}"}
     assert client.get("/api/auth/me", headers=h).status_code == 200
     assert client.post("/api/auth/logout", headers=h).status_code == 200

@@ -86,11 +86,22 @@
   .btn:hover{filter:brightness(1.05)}
   .btn:active{transform:scale(.975)}
   .btn-primary{background:var(--coral);color:#fff7ec;width:100%;min-height:58px;font-size:1.05rem;box-shadow:var(--btn-clay)}
-  .btn-ghost{background:var(--butter);color:#4a2c05;width:100%;min-height:54px;box-shadow:var(--soft)}
   .divider{display:flex;align-items:center;gap:14px;color:var(--muted);font-size:.82rem;font-weight:800;margin:20px 0}
   .divider::before,.divider::after{content:"";flex:1;height:2px;border-radius:2px;background:var(--line)}
   .login-note{color:var(--muted);font-size:.86rem;line-height:1.55;margin:18px 0 0;text-align:center;font-weight:600}
-  .login-msg{background:var(--warn-bg);color:var(--warn-ink);border-radius:20px;padding:12px 16px;font-size:.9rem;line-height:1.5;margin:0 0 16px;font-weight:700}
+  .login-msg{background:var(--warn-bg);color:var(--warn-ink);border-radius:20px;padding:12px 16px;font-size:.9rem;line-height:1.5;margin:16px 0 0;font-weight:700}
+  .auth-switch{margin:18px 0 0;text-align:center;color:var(--muted);font-weight:700;line-height:1.5}
+  .auth-switch button{border:0;background:transparent;color:var(--coral-deep);font-weight:900;
+    min-height:44px;padding:0 4px;text-decoration:underline;text-underline-offset:3px}
+  .auth-switch button:hover{color:var(--coral)}
+  .auth-switch button:disabled{opacity:.55;cursor:wait}
+  .field .hint{color:var(--muted);font-size:.82rem;font-weight:700;line-height:1.45;margin:7px 0 0;padding-left:2px}
+  .btn-demo-quiet{background:transparent;border:2px solid var(--line);color:var(--ink);
+    width:100%;min-height:52px}
+  .btn-demo-quiet:hover{border-color:var(--coral);color:var(--coral-deep)}
+  .btn-primary:disabled,.btn-demo-quiet:disabled{opacity:.55;cursor:wait}
+  .profile-who{color:var(--muted);font-weight:700;line-height:1.5;margin:-8px 4px 4px;overflow-wrap:anywhere}
+  .profile-who b{color:var(--ink)}
   @media (max-width:860px){
     .login{grid-template-columns:1fr;grid-template-rows:40dvh 1fr}
     .login-visual{min-height:0}
@@ -593,23 +604,31 @@
   </div>
   <div class="login-panel">
     <div class="login-card">
-      <h1>Sign in</h1>
-      <p class="sub">The demo user needs no password — it opens today&rsquo;s pick on the shared account.</p>
-      <p class="login-msg hidden" id="loginMsg" role="status"></p>
-      <button class="btn btn-primary" id="demoBtn" type="button">Continue as demo user</button>
-      <div class="divider">or sign in</div>
+      <h1 id="authTitle">Log in</h1>
+      <p class="sub" id="authSub">Use your username and password.</p>
       <form id="loginForm" novalidate>
         <div class="field">
-          <label for="email">Email</label>
-          <input id="email" type="email" autocomplete="email" placeholder="you@cusat.ac.in" />
+          <label for="username">Username</label>
+          <input id="username" type="text" autocomplete="username" autocapitalize="none"
+            autocorrect="off" spellcheck="false" placeholder="e.g. kishan_r" />
+          <p class="hint hidden" id="usernameHint">3–30 characters: letters, numbers, underscore or dot.</p>
+        </div>
+        <div class="field hidden" id="displayNameField">
+          <label for="displayName">Display name (optional)</label>
+          <input id="displayName" type="text" autocomplete="name" placeholder="What friends see" />
         </div>
         <div class="field">
           <label for="password">Password</label>
           <input id="password" type="password" autocomplete="current-password" placeholder="Your password" />
         </div>
-        <button class="btn btn-ghost" type="submit">Sign in</button>
+        <button class="btn btn-primary" id="authSubmit" type="submit">Log in</button>
+        <p class="login-msg hidden" id="loginMsg" role="alert"></p>
       </form>
-      <p class="login-note">The demo account is shared, so its budget and history are the same for everyone testing. Nothing you type here is stored.</p>
+      <p class="auth-switch"><span id="authSwitchText">New here?</span>
+        <button type="button" id="authSwitchBtn">Create account</button></p>
+      <div class="divider">or</div>
+      <button class="btn btn-demo-quiet" id="demoBtn" type="button">Continue as demo user</button>
+      <p class="login-note">The demo account is shared, so its budget and history are the same for everyone testing.</p>
     </div>
   </div>
 </div>
@@ -724,6 +743,7 @@
         <h1>Your details and mess menu</h1>
         <p>Budget, veg or not, and what the mess serves each day.</p>
       </div>
+      <p class="profile-who hidden" id="profileWho"></p>
       <section class="card" aria-labelledby="pfAiTitle">
         <h3 id="pfAiTitle">Change something by asking</h3>
         <p class="lede">Say it plainly — &ldquo;set my budget to 900&rdquo;, &ldquo;Monday dinner in mess is egg curry and chapati&rdquo; — and the form below updates.</p>
@@ -740,10 +760,11 @@
       </section>
       <section class="card" aria-labelledby="friendsTitle">
         <h3 id="friendsTitle">Friends</h3>
-        <p class="lede">Add friends by the email they registered with. Their live budget cap then counts in group picks, so the pick fits everyone&rsquo;s money.</p>
+        <p class="lede">Add friends by their username. Their live budget cap then counts in group picks, so the pick fits everyone&rsquo;s money.</p>
         <form class="chat-form" id="friendForm">
-          <input id="friendEmail" type="email" placeholder="friend@cusat.ac.in" autocomplete="off"
-            aria-label="Friend&rsquo;s registered email" />
+          <input id="friendUsername" type="text" placeholder="Friend&rsquo;s username" autocomplete="off"
+            autocapitalize="none" autocorrect="off" spellcheck="false"
+            aria-label="Friend&rsquo;s username" />
           <button type="submit" id="friendAddBtn">Add friend</button>
         </form>
         <p class="save-msg friends-msg" id="friendsMsg" role="status"></p>
@@ -791,7 +812,8 @@ var state = {
   pendingEvents: {}, learnedLoaded: false, learnedSeq: 0, learnedBusy: false,
   resetArmed: false, resetTimer: null,
   squad: null, squadLoaded: false, squadSeq: 0, friendsBusy: false,
-  removeArmedId: null, removeTimer: null
+  removeArmedId: null, removeTimer: null,
+  token: null, user: null, authMode: "login", authBusy: false
 };
 
 function $(id){ return document.getElementById(id); }
@@ -859,7 +881,10 @@ function fetchJSON(url, ms){
   return new Promise(function(resolve, reject){
     var ctl = ("AbortController" in window) ? new AbortController() : null;
     var t = setTimeout(function(){ if (ctl) ctl.abort(); reject(new Error("timeout")); }, ms || 14000);
-    fetch(url, ctl ? {signal: ctl.signal} : {}).then(function(r){
+    var opts = {};
+    if (ctl) opts.signal = ctl.signal;
+    if (state.token) opts.headers = {"Authorization": "Bearer " + state.token};
+    fetch(url, opts).then(function(r){
       clearTimeout(t);
       if (!r.ok) throw new Error("http " + r.status);
       return r.json();
@@ -1094,7 +1119,7 @@ function renderBudget(){
   w.classList.toggle("hidden", warns.length === 0);
 }
 /* ---------------- squad / friends ---------------- */
-/* Only real friends added by email (GET /api/squad) ever render here —
+/* Only real friends added by username (GET /api/squad) ever render here —
    there are no seeded or demo members. Until the first load succeeds the
    strip stays hidden rather than claiming the user eats solo. */
 function isTightest(m){
@@ -1143,13 +1168,13 @@ function renderFriends(){
   var box = $("friendsList");
   if (!state.squadLoaded) return;
   if (!state.squad.length){
-    box.innerHTML = "<p class=\"friends-empty\">No friends added yet. Add one by the email they " +
-      "registered with — their live budget cap then counts in group picks.</p>";
+    box.innerHTML = "<p class=\"friends-empty\">No friends added yet. Add one by their " +
+      "username — their live budget cap then counts in group picks.</p>";
     return;
   }
   box.innerHTML = "<div class=\"friend-rows\">" + state.squad.map(function(m){
     var sub = [];
-    if (m.email) sub.push(esc(m.email));
+    if (m.username) sub.push("@" + esc(m.username));
     if (m.source && m.source !== "live" && m.set_days_ago != null){
       sub.push("cap set " + esc(m.set_days_ago) +
         (Number(m.set_days_ago) === 1 ? " day ago" : " days ago"));
@@ -1170,7 +1195,7 @@ function setFriendsMsg(text, isErr){
 }
 function setFriendsBusy(busy){
   state.friendsBusy = busy;
-  $("friendEmail").disabled = busy;
+  $("friendUsername").disabled = busy;
   $("friendAddBtn").disabled = busy;
   $("friendsList").querySelectorAll("[data-remove]").forEach(function(b){
     b.disabled = busy;
@@ -1178,19 +1203,19 @@ function setFriendsBusy(busy){
 }
 function addFriend(){
   if (state.friendsBusy) return;
-  var email = $("friendEmail").value.trim();
-  if (!email){
-    setFriendsMsg("Type your friend&rsquo;s registered email first.", true);
-    $("friendEmail").focus();
+  var username = $("friendUsername").value.trim().replace(/^@+/, "");
+  if (!username){
+    setFriendsMsg("Type your friend&rsquo;s username first.", true);
+    $("friendUsername").focus();
     return;
   }
   disarmRemove();
   setFriendsBusy(true);
   setFriendsMsg("Adding…", false);
-  apiSend("POST", "/api/squad/friend", {email: email}).then(function(m){
+  apiSend("POST", "/api/squad/friend", {username: username}).then(function(m){
     setFriendsBusy(false);
-    $("friendEmail").value = "";
-    setFriendsMsg("Added " + esc(m && m.name ? m.name : email) +
+    $("friendUsername").value = "";
+    setFriendsMsg("Added " + esc(m && m.name ? m.name : "@" + username) +
       (m && m.cap != null ? " — their " + inr(m.cap) + "/head cap now counts in group picks." : "."), false);
     loadSquad();
     loadDecision(state.at);
@@ -1513,6 +1538,7 @@ function apiSend(method, path, body){
       reject(new Error("timeout"));
     }, 30000);
     var opts = {method: method, headers: {}};
+    if (state.token) opts.headers["Authorization"] = "Bearer " + state.token;
     if (body !== undefined){
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
@@ -1527,6 +1553,12 @@ function apiSend(method, path, body){
           err.status = r.status;
           if (data && typeof data.detail === "string" && data.detail.trim()){
             err.detail = data.detail.trim();
+          } else if (data && Array.isArray(data.detail)){
+            /* Validation errors can arrive as a list — show their plain text. */
+            var msgs = data.detail.map(function(d){
+              return String((d && d.msg) || "").replace(/^Value error,\s*/i, "").trim();
+            }).filter(Boolean);
+            if (msgs.length) err.detail = msgs.join(" ");
           }
           throw err;
         }
@@ -1712,15 +1744,18 @@ function loadProfile(){
 }
 function renderProfile(p){
   state.profile = p;
-  var who = $("accountWho");
-  if (who){
-    var bits = [p.name, p.email].filter(function(x){ return x && String(x).trim(); });
-    who.innerHTML = bits.length
-      ? "Signed in as <b>" + esc(bits[0]) + "</b>" +
-        (bits[1] ? " \u00b7 " + esc(bits[1]) : "")
-      : "";
-    who.classList.toggle("hidden", bits.length === 0);
-  }
+  var handle = p.username ? "@" + p.username : "";
+  var whoBits = [p.name, handle].filter(function(x){ return x && String(x).trim(); });
+  var whoHtml = whoBits.length
+    ? "Signed in as <b>" + esc(whoBits[0]) + "</b>" +
+      (whoBits[1] ? " \u00b7 " + esc(whoBits[1]) : "")
+    : "";
+  ["accountWho", "profileWho"].forEach(function(id){
+    var el = $(id);
+    if (!el) return;
+    el.innerHTML = whoHtml;
+    el.classList.toggle("hidden", !whoHtml);
+  });
   state.profileBaseline = {
     name: p.name || "",
     weekly_allowance: Number(p.weekly_allowance) || 0,
@@ -1753,8 +1788,9 @@ function renderProfile(p){
       "<div class=\"pf-grid\">" +
         "<div class=\"field\"><label for=\"pfName\">Name</label>" +
           "<input id=\"pfName\" type=\"text\" autocomplete=\"name\" value=\"" + esc(p.name || "") + "\" /></div>" +
-        "<div class=\"field\"><label for=\"pfEmail\">Email</label>" +
-          "<input id=\"pfEmail\" type=\"email\" value=\"" + esc(p.email || "") + "\" readonly /></div>" +
+        "<div class=\"field\"><label for=\"pfUsername\">Username</label>" +
+          "<input id=\"pfUsername\" type=\"text\" value=\"" +
+          esc(p.username ? "@" + p.username : "") + "\" readonly /></div>" +
         "<div class=\"field\"><label for=\"pfBudget\">Weekly budget (&#8377;)</label>" +
           "<input id=\"pfBudget\" type=\"number\" min=\"0\" step=\"10\" inputmode=\"numeric\" value=\"" +
           esc(state.profileBaseline.weekly_allowance) + "\" /></div>" +
@@ -2035,23 +2071,194 @@ function resetLearned(){
   });
 }
 
-/* ---------------- wiring ---------------- */
-$("demoBtn").addEventListener("click", function(){
+/* ---------------- auth ---------------- */
+/* Username + password only. Sign-in is the default view; the plain line
+   under the form switches to sign-up and back. Like usual sites, a real
+   login persists: the token (and username/name) are stored in
+   localStorage, so refreshing or reopening goes straight to Home. The
+   stored token is validated with GET /api/auth/me on load; a 401 clears
+   storage and returns to sign-in. Sign out clears storage too. The demo
+   user sends no token and does not persist. */
+var AUTH_TOKEN_KEY = "messmind_token";
+var AUTH_USER_KEY = "messmind_user";
+function storageGet(key){
+  try { return window.localStorage.getItem(key); } catch (e) { return null; }
+}
+function storageSet(key, value){
+  try { window.localStorage.setItem(key, value); } catch (e) {}
+}
+function storageRemove(key){
+  try { window.localStorage.removeItem(key); } catch (e) {}
+}
+function saveAuth(token, user){
+  if (!token) return;
+  storageSet(AUTH_TOKEN_KEY, token);
+  storageSet(AUTH_USER_KEY, JSON.stringify({
+    username: (user && user.username) || "",
+    name: (user && user.name) || ""
+  }));
+}
+function clearAuth(){
+  storageRemove(AUTH_TOKEN_KEY);
+  storageRemove(AUTH_USER_KEY);
+}
+function readSavedAuth(){
+  var token = storageGet(AUTH_TOKEN_KEY);
+  if (!token) return null;
+  var user = null;
+  try { user = JSON.parse(storageGet(AUTH_USER_KEY) || "null"); } catch (e) {}
+  return {token: token, user: user};
+}
+function setAuthMode(mode){
+  state.authMode = mode;
+  var signup = mode === "signup";
+  $("authTitle").textContent = signup ? "Create account" : "Log in";
+  $("authSub").textContent = signup
+    ? "Pick a username and password — that\u2019s it."
+    : "Use your username and password.";
+  $("displayNameField").classList.toggle("hidden", !signup);
+  $("usernameHint").classList.toggle("hidden", !signup);
+  $("password").autocomplete = signup ? "new-password" : "current-password";
+  $("password").placeholder = signup ? "At least 6 characters" : "Your password";
+  $("authSubmit").textContent = signup ? "Create account" : "Log in";
+  $("authSwitchText").textContent = signup ? "Already have an account?" : "New here?";
+  $("authSwitchBtn").textContent = signup ? "Log in" : "Create account";
+  setLoginMsg("");
+}
+function setLoginMsg(text){
+  var m = $("loginMsg");
+  m.textContent = text || "";
+  m.classList.toggle("hidden", !text);
+}
+function setAuthBusy(busy){
+  state.authBusy = busy;
+  $("authSubmit").disabled = busy;
+  $("authSwitchBtn").disabled = busy;
+  $("demoBtn").disabled = busy;
+  $("username").disabled = busy;
+  $("password").disabled = busy;
+  $("displayName").disabled = busy;
+  if (busy){
+    $("authSubmit").textContent =
+      state.authMode === "signup" ? "Creating account\u2026" : "Logging in\u2026";
+  } else {
+    $("authSubmit").textContent =
+      state.authMode === "signup" ? "Create account" : "Log in";
+  }
+}
+/* Drop the previous account's cached data so a different sign-in (or the
+   demo user) never sees it. */
+function resetAccountData(){
+  state.profile = null; state.profileBaseline = null;
+  state.profileDirty = false; state.menuDirty = false;
+  state.squad = null; state.squadLoaded = false;
+  state.analysisLoaded = false; state.learnedLoaded = false;
+  state.week = null; state.chatHistory = [];
+  $("accountWho").classList.add("hidden");
+  $("profileWho").classList.add("hidden");
+}
+function enterApp(){
   $("loginView").classList.add("hidden");
   $("appView").classList.remove("hidden");
   showPage("home", true);
   loadDecision(null);
-});
-$("loginForm").addEventListener("submit", function(e){
-  e.preventDefault();
-  var m = $("loginMsg");
-  m.textContent = "Sign-in isn\u2019t set up in this preview yet — use \u201CContinue as demo user\u201D.";
-  m.classList.remove("hidden");
-});
-$("signOutBtn").addEventListener("click", function(){
+}
+function leaveToLogin(msg){
+  state.token = null; state.user = null;
+  clearAuth();
+  resetAccountData();
+  $("password").value = "";
+  setAuthMode("login");
   $("appView").classList.add("hidden");
   $("loginView").classList.remove("hidden");
   showPage("home", true);
+  if (msg) setLoginMsg(msg);
+}
+/* On load, a stored token skips the sign-in page and goes straight to
+   Home; /api/auth/me then validates it. Only a 401 (invalid or expired)
+   clears storage and returns to sign-in — a network failure keeps the
+   session, since the token may still be good. */
+function restoreSession(){
+  var saved = readSavedAuth();
+  if (!saved) return;
+  state.token = saved.token;
+  state.user = saved.user;
+  resetAccountData();
+  enterApp();
+  var token = saved.token;
+  apiSend("GET", "/api/auth/me").then(function(res){
+    if (state.token !== token) return;
+    var user = (res && res.user) ? res.user : res;
+    if (user && (user.username || user.name)){
+      state.user = user;
+      saveAuth(token, user);
+    }
+  }).catch(function(err){
+    if (state.token !== token) return;
+    if (err && err.status === 401){
+      leaveToLogin("Your session expired \u2014 log in again.");
+    }
+  });
+}
+$("authSwitchBtn").addEventListener("click", function(){
+  if (state.authBusy) return;
+  setAuthMode(state.authMode === "signup" ? "login" : "signup");
+  $("username").focus();
+});
+$("demoBtn").addEventListener("click", function(){
+  if (state.authBusy) return;
+  /* Demo mode does not persist. */
+  state.token = null; state.user = null;
+  clearAuth();
+  resetAccountData();
+  enterApp();
+});
+$("loginForm").addEventListener("submit", function(e){
+  e.preventDefault();
+  if (state.authBusy) return;
+  var signup = state.authMode === "signup";
+  var username = $("username").value.trim().replace(/^@+/, "");
+  var password = $("password").value;
+  if (!/^[A-Za-z0-9_.]{3,30}$/.test(username)){
+    setLoginMsg("Username needs 3\u201330 characters: letters, numbers, underscore or dot.");
+    $("username").focus();
+    return;
+  }
+  if (password.length < 6){
+    setLoginMsg("Password needs at least 6 characters.");
+    $("password").focus();
+    return;
+  }
+  var body = {username: username, password: password};
+  if (signup){
+    var name = $("displayName").value.trim();
+    if (name) body.name = name;
+  }
+  setLoginMsg("");
+  setAuthBusy(true);
+  apiSend("POST", signup ? "/api/auth/register" : "/api/auth/login", body)
+    .then(function(res){
+      setAuthBusy(false);
+      if (!res || !res.token){
+        setLoginMsg(signup
+          ? "Couldn\u2019t create the account — try again."
+          : "Couldn\u2019t log in — try again.");
+        return;
+      }
+      state.token = res.token;
+      state.user = res.user || null;
+      saveAuth(res.token, res.user || {username: username});
+      $("password").value = "";
+      resetAccountData();
+      enterApp();
+    }).catch(function(err){
+      setAuthBusy(false);
+      setLoginMsg(err && err.detail ? err.detail
+        : "The MessMind backend didn\u2019t answer. Try again in a moment.");
+    });
+});
+$("signOutBtn").addEventListener("click", function(){
+  leaveToLogin("");
 });
 document.querySelectorAll(".bottom-nav button").forEach(function(b){
   b.addEventListener("click", function(){
@@ -2179,6 +2386,8 @@ $("logsBtn").addEventListener("click", function(){
   $("logsBtn").setAttribute("aria-expanded", open ? "true" : "false");
   if (open) panel.scrollIntoView({behavior:"smooth", block:"start"});
 });
+/* Persisted login: restore last, once every handler above is wired. */
+restoreSession();
 </script>
 </body>
 </html>

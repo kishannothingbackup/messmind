@@ -19,7 +19,7 @@ import secrets
 from datetime import date, datetime, timedelta
 
 from sqlalchemy import (Boolean, Column, DateTime, ForeignKey, Integer,
-                        String, Text, create_engine, text)
+                        String, Text, create_engine, func, text)
 from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy.pool import NullPool
 
@@ -34,7 +34,10 @@ Base = declarative_base()
 class User(Base):
     __tablename__ = "users"
     id = Column(String, primary_key=True)          # e.g. "demo", or uuid for accounts
+    # Legacy email accounts keep their row/data; new accounts are
+    # username + password only, no email/phone verification.
     email = Column(String, nullable=True, unique=True)
+    username = Column(String, nullable=True, unique=True)
     password_hash = Column(String, nullable=True)  # "salt$pbkdf2-sha256"; demo user has none
     name = Column(String, default="Kishan")
     weekly_allowance = Column(Integer, default=750)
@@ -99,7 +102,7 @@ class SquadMember(Base):
     set_days_ago = Column(Integer, default=0)
     veg = Column(Boolean, default=False)
     no_deep_fried = Column(Boolean, default=False)
-    # Set when this member is a real registered user added by email.
+    # Set when this member is a real registered user added by username.
     # Linked members' cap/veg flags are read live from that user's
     # week/profile; the stored cap/veg above are only a fallback.
     friend_user_id = Column(String, nullable=True)
@@ -223,6 +226,7 @@ def _ensure_auth_columns(engine):
     from sqlalchemy import inspect
     # (table, column, type) — tables that predate a column gain it here.
     additions = (("users", "email", "VARCHAR"),
+                 ("users", "username", "VARCHAR"),
                  ("users", "password_hash", "VARCHAR"),
                  ("users", "mess_menu", "TEXT"),
                  ("squad_members", "friend_user_id", "VARCHAR"))
@@ -284,6 +288,14 @@ def user_for_token(db, raw: str):
     return db.query(User).filter_by(id=tok.user_id).first()
 
 
+def user_by_username(db, username: str):
+    """Case-insensitive username lookup; usernames are stored as given
+    at sign-up, uniqueness is enforced case-insensitively in code."""
+    return (db.query(User)
+            .filter(func.lower(User.username) == username.strip().lower())
+            .first())
+
+
 def revoke_token(db, raw: str) -> None:
     token_hash = hashlib.sha256(raw.encode()).hexdigest()
     db.query(SessionToken).filter_by(token_hash=token_hash).delete()
@@ -295,7 +307,7 @@ def get_or_create_user(db, user_id: str = "demo") -> User:
     user = db.query(User).filter_by(id=user_id).first()
     if not user:
         # No seeded squad: friends are real people the user adds by
-        # registered email (scenario squads live in seed_data only).
+        # registered username (scenario squads live in seed_data only).
         user = User(id=user_id)
         db.add(user)
         db.commit()
@@ -424,13 +436,13 @@ def squad_member_dict(db, member: SquadMember, now: datetime) -> dict:
               if member.friend_user_id else None)
     if friend:
         return {"id": member.id, "name": member.name,
-                "email": friend.email,
+                "username": friend.username,
                 "cap": live_cap_for(db, friend, now),
                 "source": "live", "set_days_ago": 0,
                 "veg": bool(friend.veg),
                 "no_deep_fried": bool(friend.no_deep_fried),
                 "linked": True}
-    return {"id": member.id, "name": member.name, "email": None,
+    return {"id": member.id, "name": member.name, "username": None,
             "cap": member.cap, "source": member.source,
             "set_days_ago": member.set_days_ago,
             "veg": bool(member.veg),

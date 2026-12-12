@@ -46,9 +46,9 @@ def _ev(ts, kind="chat", intent="faster", weekday=2, meal="lunch",
 
 def _fresh_headers():
     _counter[0] += 1
-    email = f"learn{_counter[0]}@test.dev"
     r = client.post("/api/auth/register",
-                    json={"email": email, "password": "secret123",
+                    json={"username": f"learn{_counter[0]}",
+                          "password": "secret123",
                           "name": "Learn Tester"})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['token']}"}
