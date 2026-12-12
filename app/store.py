@@ -494,7 +494,8 @@ def recent_history(db, user: User, now: datetime, days: int = 7):
         d = datetime.fromisoformat(e.ts).date()
         if d >= cutoff and e.status in ("confirmed", "committed"):
             out.append({"date": d.isoformat(), "meal": e.meal, "heavy": bool(e.heavy),
-                        "cost": e.cost, "shop_id": e.shop_id})
+                        "cost": e.cost, "shop_id": e.shop_id,
+                        "dish": e.dish_name})
     return out
 
 

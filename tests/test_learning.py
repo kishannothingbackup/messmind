@@ -125,13 +125,13 @@ def test_miner_dinner_out_habit():
 
 # ---------------------------------------------------------------- engine
 def _two_shop_snapshot(learned):
-    def shop(shop_id, name, walk):
+    def shop(shop_id, name, walk, price):
         return {"id": shop_id, "name": name, "walk_mins": walk,
                 "auto_mins": None, "prep_mins": 5,
                 "open": {"lunch": [660, 930]},
                 "menu": {"lunch": [
                     {"dish_id": shop_id + "_dish", "name": "Veg Meals",
-                     "price": 50, "veg": True, "fried": False,
+                     "price": price, "veg": True, "fried": False,
                      "heavy": False, "protein": False}]}}
     return {
         "now": "2026-12-16T12:40:00",  # Wednesday lunch
@@ -143,10 +143,12 @@ def _two_shop_snapshot(learned):
         "history": [],
         "mess": {"available": False, "dishes": []},
         "squad": [], "blind": None,
-        # Slow shop first: equal base scores, so catalog order wins
-        # until learning says otherwise.
-        "catalog": [shop("slow_place", "Slow Place", 14),
-                    shop("quick_place", "Quick Place", 3)],
+        # Slow shop is cheaper (Rs.20 vs Rs.90), so its price points
+        # beat the quick shop's walk points until a learned
+        # prefers_fast pattern flips it. (Walk time scores since the
+        # 12 Dec rebalance, so equal prices would already pick quick.)
+        "catalog": [shop("slow_place", "Slow Place", 14, 20),
+                    shop("quick_place", "Quick Place", 3, 90)],
         "pings": {"slow_place": {"status": "open", "mins_ago": 5},
                   "quick_place": {"status": "open", "mins_ago": 5}},
         "habits": seed_data.WEEKDAY_HABITS,

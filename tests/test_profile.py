@@ -149,10 +149,14 @@ def test_chat_set_mess_menu_saves_and_repicks(monkeypatch):
     assert body["action"]["day"] == "monday"
     assert body["action"]["meal"] == "dinner"
     assert "Egg Curry + Chapati" in body["reply"]
-    # The refreshed decision serves the new mess dish.
-    rec = body["decision"]["recommendation"]
-    assert rec["type"] == "mess"
-    assert rec["dish"] == "Egg Curry + Chapati"
+    # The refreshed decision serves the new mess dish. Since the
+    # 12 Dec scoring rebalance a healthy Rs.1000 week headlines an
+    # outside pick, so the mess dish is in alternatives as the Rs.0
+    # fallback rather than automatically the recommendation.
+    decision = body["decision"]
+    options = [decision["recommendation"]] + decision["alternatives"]
+    mess = [o for o in options if o["type"] == "mess"]
+    assert mess and mess[0]["dish"] == "Egg Curry + Chapati"
     # And it persisted to the profile.
     profile = client.get("/api/profile", headers=h).json()
     assert profile["mess_menu_custom"] is True

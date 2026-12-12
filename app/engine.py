@@ -33,8 +33,20 @@ Learn & Adapt (snapshot["learned"], mined in app/learning.py) adjusts
 scores only, after every hard rule has already filtered the options:
 budget cap, cooldown block, veg/no-fried vetoes and group cap are
 never overridden. Total learned adjustment per option is capped at
-+/-15 points. With no learned patterns the decision is identical to
-the pre-learning engine, including mess winning ties at score 100.
++/-15 points.
+
+Mess vs outside scoring (rebalanced 12 Dec 2026, Kishan: mess was the
+highlighted pick at every meal because it scored an unbeatable 100):
+mess is the baseline option, not the automatic winner. Mess scores
+MESS_BASE_SCORE (65) + special-dish bonus + ate-out-last-meal bonus +
+learned adjustment. Outside dishes score on a comparable 0-100 scale
+from price-vs-cap, walk time, light/protein, tight/unverified
+penalties, a variety bonus when mess has repeated, and the learned
+adjustment (see _outside_score). Mess still wins when money is tight
+(price-vs-cap collapses the outside score), when hard rules block the
+outside options, and on genuinely good mess days; a healthy pool with
+a cheap, near outside option now headlines outside, with mess listed
+in alternatives as the Rs.0 fallback. Ties go to mess.
 """
 from __future__ import annotations
 
@@ -236,8 +248,115 @@ def meal_cap_numbers(money_left: int, days_left: int, now: datetime,
             "meal_cap": meal_cap}
 
 
-LEARNED_CAP = 15.0          # total learned adjustment per option, +/- 
+LEARNED_CAP = 15.0          # total learned adjustment per option, +/-
 LEARNED_NOTE_MIN = 4.0      # contribution needed to surface a note
+
+# --- Mess vs outside scoring -------------------------------------------
+# Mess base 65: strong (Rs.0, 2 min walk, already paid) but beatable.
+# A cheap near outside dish in a healthy week scores ~75-90 and wins;
+# the same dish at 90% of a tight cap scores ~55-60 and mess wins.
+MESS_BASE_SCORE = 65.0
+MESS_SPECIAL_BONUS = 6.0    # biriyani/sadhya/majboos/fish-fry days
+MESS_AFTER_OUT_BONUS = 5.0  # ate out last meal -> mess balances week
+OUTSIDE_BASE_SCORE = 35.0   # + price (<=40) + walk (<=25) + extras
+VARIETY_BONUS = 8.0         # mess repeated -> outside gets a change-up
+
+
+def _is_special_mess_dish(dish: dict) -> bool:
+    """Genuinely attractive mess dishes stay competitive. Proxy from
+    the timetable flags: heavy specials (chicken biriyani, sadhya,
+    chicken majboos, ghee rice + chicken curry, Sunday ghee rice) and
+    fried non-veg specials (Friday fish fry, Tuesday chicken fry).
+    Plain meals (kanji, uppumavu, chapati + kadala) and veg-fried
+    (chilli gobi) get no bonus."""
+    return bool(dish.get("heavy")) or \
+        (bool(dish.get("fried")) and not dish.get("veg"))
+
+
+def _variety_state(history, now: datetime, meal: str, mess_dish_name):
+    """Recent-meal variety signals from snapshot history.
+
+    History entries: {date, meal, heavy, cost, shop_id[, dish]}.
+    Returns (mess_streak, ate_out_last, repeat_dish):
+      mess_streak  consecutive most-recent meals eaten at mess
+      ate_out_last most recent meal was outside
+      repeat_dish  yesterday's same meal at mess was the same dish
+                   name as today's mess dish (needs dish in history;
+                   absent dish data -> False, never guessed)
+    Entries at/after the current meal slot are ignored (a commit for
+    this very meal must not count as "last meal"). No history -> all
+    neutral, so scenarios/benchmark are unaffected."""
+    entries = []
+    for h in history or []:
+        if not h.get("date") or h.get("meal") not in MEAL_ORDER:
+            continue
+        try:
+            d = datetime.fromisoformat(h["date"]).date()
+        except ValueError:
+            continue
+        slot = (d, MEAL_ORDER.index(h["meal"]))
+        if slot >= (now.date(), MEAL_ORDER.index(meal)):
+            continue
+        entries.append((slot, h))
+    entries.sort(key=lambda e: e[0])
+    if not entries:
+        return 0, False, False
+    streak = 0
+    for _, h in reversed(entries):
+        if h.get("shop_id") == "mess":
+            streak += 1
+        else:
+            break
+    ate_out_last = entries[-1][1].get("shop_id") != "mess"
+    yesterday = now.date() - timedelta(days=1)
+    repeat = bool(mess_dish_name) and any(
+        slot == (yesterday, MEAL_ORDER.index(meal))
+        and h.get("shop_id") == "mess"
+        and h.get("dish") == mess_dish_name
+        for slot, h in entries)
+    return streak, ate_out_last, repeat
+
+
+def _outside_score(landed: int, eff_cap: int, travel_mins: int,
+                   dish: dict, user: dict, tight: bool, verified: bool,
+                   variety_bonus: float):
+    """Outside dish score, 0-100, comparable with mess's 65 base.
+
+      35 base appeal
+      + 40 * (1 - landed/eff_cap)   price vs cap: at 25% of cap +30,
+                                     at 70% +12, at 100% +0 — this is
+                                     what makes tight money hand the
+                                     win back to mess automatically
+      + 25 * max(0, 1 - travel/25)  walk: 3 min +22, 12 min +13,
+                                     22 min +3 (travel is the actual
+                                     journey — auto minutes when the
+                                     class check chose auto)
+      + 5 light (not heavy, not fried), +5 protein if user wants it
+      - 3 tight for class (it still fits — barely), -5 unverified
+      + variety bonus (mess repeated), learned adjustment added by
+        the caller (bounded +/-15)
+    Returns (score_before_learned, parts_dict for the trace)."""
+    price_pts = 40.0 * max(0.0, 1 - landed / eff_cap) if eff_cap > 0 else 0.0
+    walk_pts = 25.0 * max(0.0, 1 - travel_mins / 25)
+    parts = {"base": OUTSIDE_BASE_SCORE, "price": round(price_pts, 1),
+             "walk": round(walk_pts, 1)}
+    score = OUTSIDE_BASE_SCORE + price_pts + walk_pts
+    if not dish.get("heavy") and not dish.get("fried"):
+        score += 5
+        parts["light"] = 5
+    if user.get("high_protein") and dish.get("protein"):
+        score += 5
+        parts["protein"] = 5
+    if tight:
+        score -= 3
+        parts["tight"] = -3
+    if not verified:
+        score -= 5
+        parts["unverified"] = -5
+    if variety_bonus:
+        score += variety_bonus
+        parts["variety"] = variety_bonus
+    return score, parts
 
 
 def _learned_by_kind(learned, weekday: int, meal: str) -> dict:
@@ -457,8 +576,18 @@ def decide(snapshot: dict) -> dict:
                        if affinity_by_shop else set(learned_patterns))
         trace.append("Learned patterns in play: " + ", ".join(kinds) + ".")
 
-    # --- Rule 2: mess parity ----------------------------------------------
+    # --- Variety: has mess repeated enough to want a change? ------------
     mess_dishes = mess.get("dishes") or []
+    mess_streak, ate_out_last, repeat_mess_dish = _variety_state(
+        history, now, meal,
+        mess_dishes[0]["name"] if mess_dishes else None)
+    variety_bonus = VARIETY_BONUS if (mess_streak >= 2 or repeat_mess_dish) else 0.0
+    if variety_bonus:
+        why = (f"mess for the last {mess_streak} meals" if mess_streak >= 2
+               else "same mess dish as yesterday")
+        trace.append(f"Variety: {why} — outside options get +{VARIETY_BONUS:.0f}.")
+
+    # --- Rule 2: mess parity (baseline, beatable) --------------------------
     mess_available = bool(mess.get("available")) and bool(mess_dishes)
     mess_option = None
     if mess_available:
@@ -475,18 +604,37 @@ def decide(snapshot: dict) -> dict:
                 continue
             passing.append(d)
         if passing:
-            mess_option = {
-                "type": "mess", "shop_id": "mess", "shop_name": "Hostel Mess",
-                "dish": passing[0]["name"], "dish_id": "mess_" + meal,
-                "landed_cost": 0, "travel_mins": 2, "travel_mode": "walk",
-                "score": 100.0, "tight": False, "unverified": False,
-                "reasons": ["Rs.0 extra — mess is serving now"],
-            }
+            special = _is_special_mess_dish(passing[0])
+            mess_parts = {"base": MESS_BASE_SCORE}
+            mess_score = MESS_BASE_SCORE
+            if special:
+                mess_score += MESS_SPECIAL_BONUS
+                mess_parts["special_dish"] = MESS_SPECIAL_BONUS
+            if ate_out_last:
+                mess_score += MESS_AFTER_OUT_BONUS
+                mess_parts["ate_out_last"] = MESS_AFTER_OUT_BONUS
             adj, parts = _learned_adjustment(
                 learned_patterns, is_mess=True, shop_id="mess",
                 landed_cost=0, travel_mins=2,
                 heavy=bool(passing[0].get("heavy")), eff_cap=eff_cap)
-            mess_option["score"] = max(0.0, min(100.0, round(100.0 + adj, 1)))
+            if adj:
+                mess_parts["learned"] = adj
+            mess_reasons = ["Rs.0 extra — mess is serving now"]
+            if special:
+                mess_reasons.append("One of the mess's better meals")
+            if ate_out_last:
+                mess_reasons.append("You ate out last meal — mess balances the week")
+            if shortfall or eff_cap <= 20:
+                mess_reasons.append("Money is tight — mess keeps the week in budget")
+            mess_option = {
+                "type": "mess", "shop_id": "mess", "shop_name": "Hostel Mess",
+                "dish": passing[0]["name"], "dish_id": "mess_" + meal,
+                "landed_cost": 0, "travel_mins": 2, "travel_mode": "walk",
+                "score": max(0.0, min(100.0, round(mess_score + adj, 1))),
+                "tight": False, "unverified": False,
+                "reasons": mess_reasons,
+                "_score_parts": mess_parts,
+            }
             mess_option["_learned_parts"] = parts
     if mess_option is None and mess_available:
         trace.append("Mess is serving but every dish is vetoed or in cooldown.")
@@ -545,15 +693,9 @@ def decide(snapshot: dict) -> dict:
                                 "dish": dish["name"],
                                 "why": f"Rs.{landed}/head over the Rs.{eff_cap} cap"})
                 continue
-            score = 100.0 - (landed / eff_cap * 30 if eff_cap > 0 else 30)
-            if tight:
-                score -= 10
-            if not verified:
-                score -= 5
-            if not dish.get("heavy") and not dish.get("fried"):
-                score += 5
-            if user.get("high_protein") and dish.get("protein"):
-                score += 5
+            score, score_parts = _outside_score(
+                landed, eff_cap, travel_mins, dish, user, tight,
+                verified, variety_bonus)
             # Learned adjustment last, after every hard rule above has
             # already had its say — it can only reorder survivors.
             adj, learned_parts = _learned_adjustment(
@@ -561,8 +703,18 @@ def decide(snapshot: dict) -> dict:
                 landed_cost=landed, travel_mins=travel_mins,
                 heavy=bool(dish.get("heavy")), eff_cap=eff_cap,
                 affinity=affinity_by_shop.get(shop_id))
+            if adj:
+                score_parts["learned"] = adj
             score = max(0.0, min(100.0, round(score + adj, 1)))
             reasons = [f"Rs.{landed}/head ({travel_mode})"]
+            if eff_cap > 0 and landed <= 0.7 * eff_cap:
+                reasons.append(
+                    f"Fits comfortably — Rs.{landed} of your Rs.{eff_cap} cap")
+            if variety_bonus:
+                reasons.append(
+                    f"A change from mess ({mess_streak} mess meals in a row)"
+                    if mess_streak >= 2 else
+                    "A change — same mess dish as yesterday")
             if travel_mode == "auto":
                 reasons.append(f"auto saves {shop['walk_mins'] - travel_mins} mins")
             if dish.get("veg"):
@@ -583,16 +735,21 @@ def decide(snapshot: dict) -> dict:
                 "travel_mode": travel_mode, "score": score,
                 "tight": tight, "unverified": not verified,
                 "reasons": reasons, "_learned_parts": learned_parts,
+                "_score_parts": score_parts,
             })
 
     candidates.sort(key=lambda c: (-c["score"], c["landed_cost"]))
 
     # --- Assemble -----------------------------------------------------------
-    # Mess starts at 100 and candidate scores are capped at 100, so
-    # without learned patterns mess always wins (ties included) —
-    # exactly the old behaviour. Only a learned avoids_mess penalty
-    # can pull mess below a strong outside option, which is the point:
-    # a user who always skips the mess stops being forced into it.
+    # Mess (base 65 + bonuses) vs best outside on the same 0-100 scale;
+    # ties go to mess. Tight money collapses the outside price points,
+    # so mess wins those weeks without any special case; a healthy
+    # pool with a cheap near option headlines outside and mess drops
+    # into alternatives at its score position as the Rs.0 fallback.
+    def _parts_str(option):
+        return ", ".join(f"{k} {v:+g}" if k != "base" else f"base {v:g}"
+                         for k, v in option.get("_score_parts", {}).items())
+
     recommendation = None
     alternatives: list[dict] = []
     if mess_option is not None and (
@@ -602,16 +759,26 @@ def decide(snapshot: dict) -> dict:
             mess_option["reasons"].append(f"Saves Rs.{cheapest_out}/head vs the cheapest outside option")
         recommendation = mess_option
         alternatives = candidates
-        trace.append("Mess wins: Rs.0, meets every rule, and beats going out on cost.")
+        trace.append(
+            f"Mess wins {mess_option['score']} ({_parts_str(mess_option)})"
+            + (f" vs best outside {candidates[0]['score']} "
+               f"({candidates[0]['shop_name']} — {candidates[0]['dish']}: "
+               f"{_parts_str(candidates[0])})." if candidates else
+               " — no outside option fits every rule."))
     elif candidates:
         recommendation = candidates[0]
         alternatives = candidates[1:]
         if mess_option is not None:
-            alternatives = alternatives + [mess_option]
+            mess_option["reasons"].append(
+                "Mess is still there at Rs.0 if you want to save")
+            alternatives = sorted(alternatives + [mess_option],
+                                  key=lambda c: (-c["score"], c["landed_cost"]))
             trace.append(
-                f"Outside pick beats the mess this time (mess score "
-                f"{mess_option['score']} after learned adjustment) — "
-                "the mess is still listed as an alternative.")
+                f"Outside pick wins {recommendation['score']} "
+                f"({recommendation['shop_name']} — {recommendation['dish']}: "
+                f"{_parts_str(recommendation)}) vs mess "
+                f"{mess_option['score']} ({_parts_str(mess_option)}) — "
+                "mess stays in alternatives as the Rs.0 fallback.")
         trace.append(f"Top outside pick: {recommendation['shop_name']} — {recommendation['dish']}.")
     else:
         trace.append("Nothing fits every rule — mess is out and every outside option is blocked.")
@@ -628,6 +795,7 @@ def decide(snapshot: dict) -> dict:
             recommendation["reasons"].append(rollover_note)
     for option in ([recommendation] if recommendation else []) + alternatives:
         option.pop("_learned_parts", None)
+        option.pop("_score_parts", None)
 
     return {
         "meal": meal,

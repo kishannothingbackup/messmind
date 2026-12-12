@@ -33,14 +33,15 @@ def _stub(intent, reply="noted", slots=None):
 
 
 def test_chat_cheaper_honest_when_already_cheapest(monkeypatch):
-    # Rush: the engine's top pick is the Rs.0 mess, already the cheapest
-    # possible, so "cheaper" must say so, not invent one. (Sunday dinner
-    # used to serve here; the real menu serves kanji then, also Rs.0.)
+    # Thursday: cap Rs.0, so the engine's top pick is the Rs.0 mess,
+    # already the cheapest possible, and "cheaper" must say so, not
+    # invent one. (Rush used to serve here; since the 12 Dec scoring
+    # rebalance rush headlines the Rs.42 Aryaas chapati instead.)
     monkeypatch.setattr(llm, "understand_chat", _stub("cheaper"))
-    before = client.get("/api/today", params={"scenario": "rush"}).json()
+    before = client.get("/api/today", params={"scenario": "thursday"}).json()
     assert before["recommendation"]["landed_cost"] == 0
     r = client.post("/api/chat", json={"message": "show a cheaper option",
-                                       "scenario": "rush"})
+                                       "scenario": "thursday"})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["intent"] == "cheaper"
@@ -83,18 +84,19 @@ def test_chat_act_cheaper_swaps_to_cheapest():
     assert any(a["dish"] == "Fancy Thali" for a in new["alternatives"])
 
 
-def test_chat_skip_mess_repicks_outside(monkeypatch):
-    # Rush's pick is the mess; skipping it must surface an outside
-    # option, not the same mess dish again.
+def test_chat_skip_rush_pick_repicks_mess(monkeypatch):
+    # Since the 12 Dec scoring rebalance, rush headlines the Aryaas
+    # chapati (tight by auto) with mess as fallback; skipping it must
+    # surface the mess, not the same chapati again.
     monkeypatch.setattr(llm, "understand_chat", _stub("skip"))
     before = client.get("/api/today", params={"scenario": "rush"}).json()
-    assert before["recommendation"]["type"] == "mess"
+    assert before["recommendation"]["shop_id"] == "sree_aryaas"
     r = client.post("/api/chat", json={"message": "i dont feel like eating that",
                                        "scenario": "rush"})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["action"]["changed"] is True
-    assert body["decision"]["recommendation"]["type"] != "mess"
+    assert body["decision"]["recommendation"]["type"] == "mess"
     assert body["decision"]["recommendation"]["dish"] != before["recommendation"]["dish"]
 
 

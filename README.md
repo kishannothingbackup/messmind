@@ -29,7 +29,11 @@ python -m app.benchmark                 # 40-case benchmark (spec check;
 ## The engine rules
 
 1. Meal routing by clock (breakfast / lunch / dinner); closed shops excluded.
-2. Mess parity — today's mess at ₹0 always competes, often wins.
+2. Mess parity — today's mess at ₹0 always competes as a strong but
+   beatable baseline (score 65 + special-dish/after-out bonuses vs
+   outside scored on price-vs-cap, walk and variety): mess wins tight
+   weeks and good mess days, a healthy pool headlines outside with
+   mess as the ₹0 fallback.
 3. Weekly burn — safe today = money left ÷ days left.
 4. Later-meal reserve — hold back money for a usual dinner-out tonight.
 5. Rest-of-week check — planned outs vs money left.

@@ -71,8 +71,13 @@ def test_rush_slow_shops_are_tight_not_late():
     tight = [c for c in d["alternatives"] + ([d["recommendation"]] if d["recommendation"] else [])
              if c.get("tight")]
     assert tight, "someone should be flagged Tight in the rush state"
-    # Aryaas chapati by auto fits the 35-min break, tight at 7 mins to spare
-    assert d["recommendation"]["type"] == "mess"
+    # Aryaas chapati by auto fits the 35-min break, tight at 7 mins to
+    # spare — and since the 12 Dec scoring rebalance it headlines over
+    # mess (71 vs 70 incl. ate-out-last bonus); mess is the Rs.0 fallback.
+    assert d["recommendation"]["shop_id"] == "sree_aryaas"
+    assert d["recommendation"]["dish"] == "1 Chapati"
+    assert d["recommendation"]["tight"] is True
+    assert any(a["type"] == "mess" for a in d["alternatives"])
 
 
 def test_skip_twice_mutes_and_third_hides():
