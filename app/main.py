@@ -162,8 +162,10 @@ def _now(at: str | None) -> datetime:
     return store.parse_at(at) if at else store.now_ist()
 
 
-def _find_dish(shop_id: str, dish_id: str, meal: str):
-    for shop in seed_data.EATERIES:
+def _find_dish(db, shop_id: str, dish_id: str, meal: str):
+    # DB catalog rows (synced from verified seed data), so commits
+    # price from the same source the AI ranked from.
+    for shop in store.catalog_from_db(db):
         if shop["id"] == shop_id:
             for dish in shop.get("menu", {}).get(meal, []):
                 if dish["dish_id"] == dish_id:
@@ -269,15 +271,21 @@ def api_info():
 
 
 @app.get("/api/health")
-def health(probe: bool = False, model: str | None = None):
+def health(probe: bool = False, model: str | None = None,
+           catalog: bool = False):
     # Probe the database too: a plain {"ok": true} hides a dead store,
     # which is exactly how a 500 on /api/today went unnoticed at first.
     # The error text never contains credentials (libpq reports host/db/user
     # only), but keep it short anyway.
     db_status, db_error = "ok", None
+    catalog_info = None
     try:
         db = store.session()
         db.execute(text("SELECT 1"))
+        if catalog:
+            # Prove prod DB catalog state (counts/version/match)
+            # without DB access. No secrets in this payload.
+            catalog_info = store.catalog_status(db)
         db.close()
     except Exception as exc:  # noqa: BLE001 - surfaced in health only
         db_status, db_error = "error", str(exc)[:300]
@@ -285,6 +293,8 @@ def health(probe: bool = False, model: str | None = None):
            "db": db_status, "db_error": db_error}
     if probe:
         out["llm_probe"] = llm.probe_llm(model)
+    if catalog:
+        out["catalog"] = catalog_info
     return out
 
 
@@ -627,7 +637,7 @@ def chat(body: ChatIn, db: Session = Depends(get_db),
     if body.scenario is None:
         # Scenario chat is a simulator; only live chat teaches.
         heavy, veg = store.dish_tags(pick_before.get("shop_id"),
-                                     pick_before.get("dish"))
+                                     pick_before.get("dish"), db)
         store.log_learning_event(
             db, user_id, now, kind="chat", meal=decision.get("meal"),
             intent=intent, shop_id=pick_before.get("shop_id"),
@@ -664,7 +674,7 @@ def seed_scenario(scenario: str, db: Session = Depends(get_db),
     now = datetime.fromisoformat(scen["now"])
     meal, _ = resolve_meal(now)
     for c in scen.get("pending_commits", []):
-        shop, dish = _find_dish(c["shop_id"], c["dish_id"], meal)
+        shop, dish = _find_dish(db, c["shop_id"], c["dish_id"], meal)
         store.commit_meal(db, user, now, c["shop_id"], c["dish_id"],
                           dish["name"] if dish else c["dish_id"],
                           c["amount"], bool(dish and dish.get("heavy")), meal)
@@ -696,7 +706,7 @@ def commit(body: CommitIn, db: Session = Depends(get_db),
     user = store.get_or_create_user(db, user_id)
     now = store.now_ist()
     meal, _ = resolve_meal(now)
-    shop, dish = _find_dish(body.shop_id, body.dish_id, meal)
+    shop, dish = _find_dish(db, body.shop_id, body.dish_id, meal)
     if not dish:
         raise HTTPException(404, "dish not on the menu for this meal")
     ev = store.commit_meal(db, user, now, body.shop_id, body.dish_id,
@@ -722,7 +732,7 @@ def check_in(body: CheckInIn, db: Session = Depends(get_db),
     ev = store.check_in(db, user, body.commit_id, body.outcome, body.amount)
     if not ev:
         raise HTTPException(404, "no such pending commit")
-    heavy, veg = store.dish_tags(ev.shop_id, ev.dish_name)
+    heavy, veg = store.dish_tags(ev.shop_id, ev.dish_name, db)
     store.log_learning_event(
         db, user_id, store.now_ist(), kind="checkin", meal=ev.meal,
         intent=body.outcome, shop_id=ev.shop_id, dish_name=ev.dish_name,
@@ -750,7 +760,7 @@ def skip(body: SkipIn, db: Session = Depends(get_db),
         out["ask_why"] = True
         out["why_options"] = ["too_far", "too_costly", "didnt_like", "friends_no"]
     if body.reason:
-        shop = next((s for s in seed_data.EATERIES if s["id"] == body.shop_id), None)
+        shop = store.shop_by_id(body.shop_id, db)
         out["learned"] = llm.narrate_learning(
             shop["name"] if shop else body.shop_id, body.reason)
     return out
@@ -787,7 +797,7 @@ def onboarding(body: OnboardingIn, db: Session = Depends(get_db),
 
 
 # ---------------------------------------------------------------- profile
-def _profile_payload(user) -> dict:
+def _profile_payload(user, db=None) -> dict:
     return {
         "name": user.name,
         # Display identity for the judge demo. Not stored in the
@@ -800,7 +810,7 @@ def _profile_payload(user) -> dict:
         "high_protein": bool(user.high_protein),
         "heavy_frequency": user.heavy_frequency,
         # Seed timetable prefilled; the user's saved dishes overlay it.
-        "mess_menu": store.merged_mess_menu(user),
+        "mess_menu": store.merged_mess_menu(user, db),
         "mess_menu_custom": bool(store.saved_mess_menu(user)),
     }
 
@@ -809,7 +819,7 @@ def _profile_payload(user) -> dict:
 def get_profile(db: Session = Depends(get_db),
                 user_id: str = Depends(get_current_user)):
     user = store.get_or_create_user(db, user_id)
-    return _profile_payload(user)
+    return _profile_payload(user, db)
 
 
 @app.put("/api/profile")
@@ -826,7 +836,7 @@ def put_profile(body: ProfileIn, db: Session = Depends(get_db),
         if updates.get(field) is not None:
             setattr(user, field, updates[field])
     db.commit()
-    return _profile_payload(user)
+    return _profile_payload(user, db)
 
 
 @app.put("/api/profile/mess-menu")
@@ -834,7 +844,7 @@ def put_mess_menu(body: MessMenuIn, db: Session = Depends(get_db),
                   user_id: str = Depends(get_current_user)):
     user = store.get_or_create_user(db, user_id)
     store.save_mess_menu(db, user, body.mess_menu)
-    return {"ok": True, "mess_menu": store.merged_mess_menu(user)}
+    return {"ok": True, "mess_menu": store.merged_mess_menu(user, db)}
 
 
 # ---------------------------------------------------------------- learned
@@ -888,7 +898,7 @@ def demo_seed_learned(db: Session = Depends(get_db),
         return {"ok": True, "seeded": 0,
                 "patterns": store.learned_patterns(db, user, now)}
     # Quickest lunch shop in the real catalog (walk <= 5 if one exists).
-    lunch_shops = [s for s in seed_data.EATERIES if s.get("menu", {}).get("lunch")]
+    lunch_shops = [s for s in store.catalog_from_db(db) if s.get("menu", {}).get("lunch")]
     shop = min(lunch_shops, key=lambda s: s["walk_mins"])
     dish = min(shop["menu"]["lunch"], key=lambda d: d["price"])
     # Most recent Wednesday strictly before today, then the two before.

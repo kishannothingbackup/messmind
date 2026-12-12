@@ -174,6 +174,77 @@ class RankingCache(Base):
     created_at = Column(String)                    # ISO datetime (IST)
 
 
+class CatalogShop(Base):
+    """One eatery in the DB catalog — the runtime source of truth.
+
+    app/seed_data.py holds the verified real-world data (Google Maps
+    prices, 12 Dec 2026); sync_catalog() upserts it into these tables
+    on every cold start and the engine/AI read from here, never from
+    the seed constants. Shops dropped from the seed (closed outlets)
+    are deactivated, not deleted: meal/learning history references
+    shop ids as plain strings, and keeping the row preserves the
+    name/tags that history enrichment looks up, while active=False
+    excludes the shop from every decision."""
+    __tablename__ = "catalog_shops"
+    id = Column(String, primary_key=True)
+    name = Column(String)
+    area = Column(String)
+    walk_mins = Column(Integer)
+    auto_mins = Column(Integer)
+    auto_cost = Column(Integer)
+    speed = Column(String)
+    prep_mins = Column(Integer)
+    open_json = Column(Text)       # {"lunch": [open_min, close_min], ...}
+    sort_order = Column(Integer, default=0)
+    active = Column(Boolean, default=True)
+    updated_at = Column(String)
+
+
+class CatalogItem(Base):
+    """One menu dish. dish_id is globally unique in the seed."""
+    __tablename__ = "catalog_items"
+    dish_id = Column(String, primary_key=True)
+    shop_id = Column(String, ForeignKey("catalog_shops.id"))
+    meal = Column(String)          # breakfast | lunch | dinner
+    name = Column(String)
+    price = Column(Integer)
+    veg = Column(Boolean, default=False)
+    fried = Column(Boolean, default=False)
+    heavy = Column(Boolean, default=False)
+    protein = Column(Boolean, default=False)
+    sort_order = Column(Integer, default=0)
+    active = Column(Boolean, default=True)
+    updated_at = Column(String)
+
+
+class MessMenuDefault(Base):
+    """Default hostel mess dish per weekday+meal (real Sagar menu).
+    Per-user custom menus live on users.mess_menu and overlay this;
+    sync never touches user rows."""
+    __tablename__ = "mess_menu_defaults"
+    weekday = Column(Integer, primary_key=True)   # 0=Monday
+    meal = Column(String, primary_key=True)
+    name = Column(String)
+    veg = Column(Boolean, default=False)
+    fried = Column(Boolean, default=False)
+    heavy = Column(Boolean, default=False)
+    active = Column(Boolean, default=True)
+    updated_at = Column(String)
+
+
+class CatalogSyncMeta(Base):
+    """Singleton row recording the last catalog sync, so
+    /api/health?catalog=1 can prove prod DB state without DB access."""
+    __tablename__ = "catalog_sync_meta"
+    id = Column(Integer, primary_key=True)        # always 1
+    version = Column(String)       # sha256 of canonical seed catalog
+    shop_count = Column(Integer)
+    item_count = Column(Integer)
+    mess_count = Column(Integer)
+    synced_at = Column(String)     # ISO datetime (IST)
+    last_result_json = Column(Text)
+
+
 class UserMemory(Base):
     """LLM-written memory report, derived only from mined patterns and
     recent events. One row per user; refreshed lazily, never fabricated
@@ -252,6 +323,22 @@ def session():
             Base.metadata.create_all(engine)
             _ensure_auth_columns(engine)
             session_factory = sessionmaker(bind=engine)
+            # Real verified catalog/menu into the DB before serving:
+            # hash-gated, so a matching DB costs one read pass and no
+            # writes. A race with another cold start inserting the
+            # same rows retries once against the now-synced DB.
+            from sqlalchemy.exc import IntegrityError
+            for attempt in (1, 2):
+                db = session_factory()
+                try:
+                    sync_catalog(db)
+                    break
+                except IntegrityError:
+                    db.rollback()
+                    if attempt == 2:
+                        raise
+                finally:
+                    db.close()
         except Exception:
             engine.dispose()
             raise
@@ -284,6 +371,208 @@ def _ensure_auth_columns(engine):
         except Exception as exc:  # noqa: BLE001 - duplicate-column race only
             if "already exists" not in str(exc) and "duplicate column" not in str(exc):
                 raise
+
+
+# ---------------------------------------------------------------- catalog
+# Real-data flow: seed_data.py (verified prices/menu, with provenance)
+# -> sync_catalog() on cold start -> catalog_* tables in the DB
+# (Neon in prod) -> build_snapshot() reads DB rows -> engine
+# guardrails -> LLM ranker/chat. The AI therefore always works on
+# DB data; seed constants are only the sync source and the fixed
+# scenario/benchmark states (deterministic demo numbers, documented
+# in README). Sync is hash-gated: when DB rows already match the
+# seed exactly it writes nothing, so cold starts stay cheap.
+def _canonical_catalog(shops: list[dict], mess: dict) -> dict:
+    return {
+        "shops": [{
+            "id": s["id"], "name": s["name"], "area": s["area"],
+            "walk_mins": s["walk_mins"], "auto_mins": s["auto_mins"],
+            "auto_cost": s["auto_cost"], "speed": s["speed"],
+            "prep_mins": s["prep_mins"],
+            "open": {m: list(v) for m, v in sorted(s["open"].items())},
+            "menu": {meal: [{
+                "dish_id": d["dish_id"], "name": d["name"],
+                "price": int(d["price"]), "veg": bool(d["veg"]),
+                "fried": bool(d.get("fried")), "heavy": bool(d.get("heavy")),
+                "protein": bool(d.get("protein")),
+            } for d in dishes]
+                for meal, dishes in sorted(s["menu"].items())},
+        } for s in shops],
+        "mess": {str(day): {meal: [{
+            "name": d["name"], "veg": bool(d["veg"]),
+            "fried": bool(d.get("fried")), "heavy": bool(d.get("heavy")),
+        } for d in dishes] for meal, dishes in sorted(meals.items())}
+            for day, meals in sorted(mess.items(), key=lambda kv: int(kv[0]))},
+    }
+
+
+def _catalog_hash(shops: list[dict], mess: dict) -> str:
+    blob = json.dumps(_canonical_catalog(shops, mess),
+                      sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def seed_catalog_hash() -> str:
+    return _catalog_hash(seed_data.EATERIES, seed_data.MESS_TIMETABLE)
+
+
+def catalog_from_db(db, include_inactive: bool = False) -> list[dict]:
+    """Active catalog shops in seed_data.EATERIES shape and order."""
+    q = db.query(CatalogShop)
+    if not include_inactive:
+        q = q.filter_by(active=True)
+    shops = q.order_by(CatalogShop.sort_order, CatalogShop.id).all()
+    iq = db.query(CatalogItem)
+    if not include_inactive:
+        iq = iq.filter_by(active=True)
+    items: dict[str, dict[str, list[dict]]] = {}
+    for it in iq.order_by(CatalogItem.sort_order,
+                          CatalogItem.dish_id).all():
+        items.setdefault(it.shop_id, {}).setdefault(it.meal, []).append({
+            "dish_id": it.dish_id, "name": it.name, "price": int(it.price),
+            "veg": bool(it.veg), "fried": bool(it.fried),
+            "heavy": bool(it.heavy), "protein": bool(it.protein)})
+    return [{
+        "id": s.id, "name": s.name, "area": s.area,
+        "walk_mins": s.walk_mins, "auto_mins": s.auto_mins,
+        "auto_cost": s.auto_cost, "speed": s.speed,
+        "prep_mins": s.prep_mins,
+        "open": {m: list(v) for m, v in json.loads(s.open_json).items()},
+        "menu": items.get(s.id, {}),
+    } for s in shops]
+
+
+def mess_timetable_from_db(db) -> dict:
+    """Default mess timetable in seed_data.MESS_TIMETABLE shape:
+    {weekday_int: {meal: [dish]}}."""
+    out: dict[int, dict[str, list[dict]]] = {}
+    for row in (db.query(MessMenuDefault).filter_by(active=True)
+                .order_by(MessMenuDefault.weekday).all()):
+        out.setdefault(row.weekday, {})[row.meal] = [{
+            "name": row.name, "veg": bool(row.veg),
+            "fried": bool(row.fried), "heavy": bool(row.heavy)}]
+    return out
+
+
+def sync_catalog(db, now: datetime | None = None) -> dict:
+    """Idempotently sync DB catalog + mess defaults to seed_data.
+
+    Upserts every seed shop/item/mess cell (price, name, tags, hours,
+    walk all overwritten with verified values), deactivates rows no
+    longer in the seed (closed Sree Aryaas / unverified Thaal style
+    removals) instead of deleting them — history rows reference shop
+    ids and enrichment still resolves their names, but inactive rows
+    never reach a decision. User data/history is never touched.
+    Hash-gated: if active DB rows already hash to the seed hash,
+    nothing is written. Returns the sync result dict."""
+    now = now or now_ist()
+    version = seed_catalog_hash()
+    meta = db.query(CatalogSyncMeta).filter_by(id=1).first()
+    db_hash = _catalog_hash(catalog_from_db(db), mess_timetable_from_db(db))
+    if db_hash == version and meta is not None and meta.version == version:
+        return {"changed": False, "version": version,
+                "shops": meta.shop_count, "items": meta.item_count,
+                "mess_cells": meta.mess_count,
+                "synced_at": meta.synced_at,
+                "deactivated_shops": 0, "deactivated_items": 0}
+    stamp = now.isoformat()
+    seed_shop_ids, seed_dish_ids = set(), set()
+    item_count = 0
+    for order, s in enumerate(seed_data.EATERIES):
+        seed_shop_ids.add(s["id"])
+        row = db.query(CatalogShop).filter_by(id=s["id"]).first()
+        if row is None:
+            row = CatalogShop(id=s["id"])
+            db.add(row)
+        row.name, row.area = s["name"], s["area"]
+        row.walk_mins, row.auto_mins = s["walk_mins"], s["auto_mins"]
+        row.auto_cost, row.speed = s["auto_cost"], s["speed"]
+        row.prep_mins = s["prep_mins"]
+        row.open_json = json.dumps(s["open"])
+        row.sort_order, row.active, row.updated_at = order, True, stamp
+        for meal, dishes in s["menu"].items():
+            for i, d in enumerate(dishes):
+                seed_dish_ids.add(d["dish_id"])
+                item_count += 1
+                it = db.query(CatalogItem).filter_by(
+                    dish_id=d["dish_id"]).first()
+                if it is None:
+                    it = CatalogItem(dish_id=d["dish_id"])
+                    db.add(it)
+                it.shop_id, it.meal, it.name = s["id"], meal, d["name"]
+                it.price = int(d["price"])
+                it.veg, it.fried = bool(d["veg"]), bool(d.get("fried"))
+                it.heavy = bool(d.get("heavy"))
+                it.protein = bool(d.get("protein"))
+                it.sort_order, it.active, it.updated_at = i, True, stamp
+    db.flush()
+    deactivated_shops = deactivated_items = 0
+    for row in db.query(CatalogShop).filter_by(active=True).all():
+        if row.id not in seed_shop_ids:
+            row.active, row.updated_at = False, stamp
+            deactivated_shops += 1
+    for it in db.query(CatalogItem).filter_by(active=True).all():
+        if it.dish_id not in seed_dish_ids:
+            it.active, it.updated_at = False, stamp
+            deactivated_items += 1
+    mess_count = 0
+    seed_cells = set()
+    for weekday, meals in seed_data.MESS_TIMETABLE.items():
+        for meal, dishes in meals.items():
+            if not dishes:
+                continue
+            seed_cells.add((weekday, meal))
+            mess_count += 1
+            d = dishes[0]
+            row = db.query(MessMenuDefault).filter_by(
+                weekday=weekday, meal=meal).first()
+            if row is None:
+                row = MessMenuDefault(weekday=weekday, meal=meal)
+                db.add(row)
+            row.name = d["name"]
+            row.veg, row.fried = bool(d["veg"]), bool(d.get("fried"))
+            row.heavy = bool(d.get("heavy"))
+            row.active, row.updated_at = True, stamp
+    db.flush()
+    for row in db.query(MessMenuDefault).filter_by(active=True).all():
+        if (row.weekday, row.meal) not in seed_cells:
+            row.active, row.updated_at = False, stamp
+    result = {"changed": True, "version": version,
+              "shops": len(seed_shop_ids), "items": item_count,
+              "mess_cells": mess_count, "synced_at": stamp,
+              "deactivated_shops": deactivated_shops,
+              "deactivated_items": deactivated_items}
+    if meta is None:
+        meta = CatalogSyncMeta(id=1)
+        db.add(meta)
+    meta.version = version
+    meta.shop_count, meta.item_count = len(seed_shop_ids), item_count
+    meta.mess_count, meta.synced_at = mess_count, stamp
+    meta.last_result_json = json.dumps(result)
+    db.commit()
+    return result
+
+
+def catalog_status(db) -> dict:
+    """Diagnostic for /api/health?catalog=1: counts, version hash and
+    whether DB rows currently match the verified seed exactly."""
+    meta = db.query(CatalogSyncMeta).filter_by(id=1).first()
+    shops = catalog_from_db(db)
+    mess = mess_timetable_from_db(db)
+    db_version = _catalog_hash(shops, mess)
+    return {
+        "shops": len(shops),
+        "items": sum(len(d) for s in shops for d in s["menu"].values()),
+        "mess_cells": sum(len(m) for m in mess.values()),
+        "inactive_shops": db.query(CatalogShop)
+        .filter_by(active=False).count(),
+        "version": db_version,
+        "seed_version": seed_catalog_hash(),
+        "matches_seed": db_version == seed_catalog_hash(),
+        "last_sync": (json.loads(meta.last_result_json)
+                      if meta and meta.last_result_json else None),
+        "shop_ids": [s["id"] for s in shops],
+    }
 
 
 # ---------------------------------------------------------------- auth
@@ -365,12 +654,19 @@ MEALS = ("breakfast", "lunch", "dinner")
 MESS_DISH_MAX_LEN = 120
 
 
-def seed_mess_menu() -> dict:
-    """The seed timetable as the API shape: {"0".."6": {meal: dish name}},
-    "" where the mess serves nothing (e.g. Sunday dinner)."""
+def seed_mess_menu(db=None) -> dict:
+    """The default mess timetable as the API shape:
+    {"0".."6": {meal: dish name}}, "" where the mess serves nothing.
+    Reads DB mess_menu_defaults when a session is given (the live
+    path); seed constants only as a no-session fallback."""
+    timetable = mess_timetable_from_db(db) if db is not None \
+        else seed_data.MESS_TIMETABLE
+    if db is not None and not timetable:
+        sync_catalog(db)
+        timetable = mess_timetable_from_db(db)
     out = {}
     for weekday in range(7):
-        day = seed_data.MESS_TIMETABLE.get(weekday, {})
+        day = timetable.get(weekday, {})
         cells = {}
         for meal in MEALS:
             dishes = day.get(meal) or []
@@ -410,11 +706,11 @@ def saved_mess_menu(user: User) -> dict:
         return {}
 
 
-def merged_mess_menu(user: User) -> dict:
+def merged_mess_menu(user: User, db=None) -> dict:
     """Seed menu with the user's saved dishes overlaid. A saved empty
     string means 'not set', so the seed dish shows through — the same
     fallback the engine uses."""
-    merged = seed_mess_menu()
+    merged = seed_mess_menu(db)
     for day, cells in saved_mess_menu(user).items():
         for meal, dish in cells.items():
             if dish:
@@ -570,7 +866,16 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
     wn = week_numbers(db, user, now)
     from .engine import resolve_meal
     meal, _ = resolve_meal(now)
-    mess_dishes = seed_data.MESS_TIMETABLE.get(now.weekday(), {}).get(meal, [])
+    # Live decisions read the DB catalog/mess defaults (synced from
+    # verified seed data at cold start). No per-request resync: a DB
+    # price change must flow into candidates/AI immediately.
+    catalog = catalog_from_db(db)
+    timetable = mess_timetable_from_db(db)
+    if not catalog or not timetable:
+        sync_catalog(db)
+        catalog = catalog_from_db(db)
+        timetable = mess_timetable_from_db(db)
+    mess_dishes = timetable.get(now.weekday(), {}).get(meal, [])
     custom_dish = custom_mess_dish(user, now.weekday(), meal)
     if custom_dish:
         # The user's own menu beats the seed timetable for this cell.
@@ -609,7 +914,7 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
                    "anon_veg": bool(blind.anon_veg),
                    "anon_no_deep_fried": bool(blind.anon_no_deep_fried)}
                   if blind else None),
-        "catalog": seed_data.EATERIES,
+        "catalog": catalog,
         "pings": pings,
         # Learned dinner-out habits override the seeded reserve for
         # that weekday; everything else keeps the seed.
@@ -629,25 +934,34 @@ def _meal_for(now: datetime) -> str:
 
 
 # ---------------------------------------------------------------- learning
-def shop_by_id(shop_id: str | None) -> dict | None:
+def shop_by_id(shop_id: str | None, db=None) -> dict | None:
+    """Shop dict by id. With a session, reads DB rows (inactive shops
+    included, so history enrichment still resolves closed outlets);
+    without one, seed constants (scenario/benchmark helpers only)."""
+    if db is not None:
+        for shop in catalog_from_db(db, include_inactive=True):
+            if shop["id"] == shop_id:
+                return shop
+        return None
     for shop in seed_data.EATERIES:
         if shop["id"] == shop_id:
             return shop
     return None
 
 
-def shop_travel_mins(shop_id: str | None) -> int | None:
+def shop_travel_mins(shop_id: str | None, db=None) -> int | None:
     """Walk time for a shop; the mess is a 2-minute walk by definition."""
     if shop_id == "mess":
         return 2
-    shop = shop_by_id(shop_id)
+    shop = shop_by_id(shop_id, db)
     return shop["walk_mins"] if shop else None
 
 
-def dish_tags(shop_id: str | None, dish_name: str | None) -> tuple[bool, bool]:
+def dish_tags(shop_id: str | None, dish_name: str | None,
+              db=None) -> tuple[bool, bool]:
     """(heavy, veg) for a dish by shop + name, searching every meal.
     Unknown dish -> (False, False): tags are never guessed."""
-    shop = shop_by_id(shop_id)
+    shop = shop_by_id(shop_id, db)
     if not shop or not dish_name:
         return False, False
     for dishes in shop.get("menu", {}).values():
@@ -668,7 +982,7 @@ def log_learning_event(db, user_id: str, now: datetime, kind: str,
     and is swallowed — learning must never break the main request."""
     try:
         if travel_mins is None:
-            travel_mins = shop_travel_mins(shop_id)
+            travel_mins = shop_travel_mins(shop_id, db)
         db.add(LearningEvent(
             user_id=user_id, ts=now.isoformat(), weekday=now.weekday(),
             meal=meal, kind=kind, intent=intent, shop_id=shop_id,
@@ -689,7 +1003,7 @@ def learning_event_dicts(db, user_id: str) -> list[dict]:
             .order_by(LearningEvent.id).all())
     out = []
     for e in rows:
-        shop = shop_by_id(e.shop_id)
+        shop = shop_by_id(e.shop_id, db)
         out.append({
             "ts": e.ts, "weekday": e.weekday, "meal": e.meal,
             "kind": e.kind, "intent": e.intent, "shop_id": e.shop_id,
@@ -810,8 +1124,8 @@ def _clear_user_rows(db, user_id: str, include_learning: bool = False):
         db.query(model).filter_by(user_id=user_id).delete()
 
 
-def _catalog_dish(shop_id: str, dish_id: str):
-    shop = shop_by_id(shop_id)
+def _catalog_dish(shop_id: str, dish_id: str, catalog: list[dict]):
+    shop = next((s for s in catalog if s["id"] == shop_id), None)
     for dishes in (shop or {}).get("menu", {}).values():
         for dish in dishes:
             if dish["dish_id"] == dish_id:
@@ -819,7 +1133,8 @@ def _catalog_dish(shop_id: str, dish_id: str):
     raise KeyError(f"judge seed dish missing from catalog: {dish_id}")
 
 
-def _judge_seed_events(monday: date, now: datetime):
+def _judge_seed_events(monday: date, now: datetime,
+                       catalog: list[dict], timetable: dict):
     """(dt, kind, intent, shop_id, dish_id, dish_name, cost, travel,
     heavy, veg, meal_status) rows, oldest first.
 
@@ -837,13 +1152,13 @@ def _judge_seed_events(monday: date, now: datetime):
                 + timedelta(minutes=minute_shift))
 
     def mess_commit(day, meal, status="confirmed"):
-        dish = seed_data.MESS_TIMETABLE[day.weekday()][meal][0]
+        dish = timetable[day.weekday()][meal][0]
         rows.append((at(day, meal), "commit", None, "mess", "",
                      dish["name"], 0, 2, bool(dish.get("heavy")),
                      bool(dish.get("veg")), status))
 
     def outside_commit(day, meal, shop_id, dish_id, status="confirmed"):
-        shop, dish = _catalog_dish(shop_id, dish_id)
+        shop, dish = _catalog_dish(shop_id, dish_id, catalog)
         rows.append((at(day, meal), "commit", None, shop_id, dish_id,
                      dish["name"], int(dish["price"]), shop["walk_mins"],
                      bool(dish.get("heavy")), bool(dish.get("veg")),
@@ -869,17 +1184,17 @@ def _judge_seed_events(monday: date, now: datetime):
         mess_commit(mon, "dinner")
         if index < 5:  # current week's check-ins are the judge's to do
             learn(mon, "dinner", "checkin", "confirmed", "mess",
-                  seed_data.MESS_TIMETABLE[0]["dinner"][0]["name"], 0, 2,
+                  timetable[0]["dinner"][0]["name"], 0, 2,
                   heavy=True, minute_shift=45)
         # Tuesday dinner: mess appam/idiyappam skipped, canteen instead.
         learn(tue, "dinner", "skip", None, "mess",
-              seed_data.MESS_TIMETABLE[1]["dinner"][0]["name"], 0, 2,
+              timetable[1]["dinner"][0]["name"], 0, 2,
               veg=True, minute_shift=-15)
         outside_commit(tue, "dinner", "cusat_restaurant",
                        "cus_chapathi_egg_curry_d")
         # Wednesday lunch: asks for quicker, commits to the canteen.
         shop, dish = _catalog_dish("cusat_restaurant",
-                                   "cus_chapathi_egg_curry")
+                                   "cus_chapathi_egg_curry", catalog)
         learn(wed, "lunch", "chat", "faster", "cusat_restaurant",
               dish["name"], int(dish["price"]), shop["walk_mins"],
               veg=bool(dish.get("veg")), minute_shift=-5)
@@ -914,7 +1229,7 @@ def _judge_seed_events(monday: date, now: datetime):
             mess_commit(sun, "lunch")
         if index in (1, 3):
             learn(sun, "dinner", "chat", "budget", "mess",
-                  seed_data.MESS_TIMETABLE[6]["dinner"][0]["name"], 0, 2,
+                  timetable[6]["dinner"][0]["name"], 0, 2,
                   veg=True, minute_shift=-20)
         if upto is not None:
             rows[start:] = [r for r in rows[start:] if r[0] <= upto]
@@ -988,8 +1303,15 @@ def seed_judge_demo(db, user: User, now: datetime | None = None) -> int:
     user.week_start = monday.isoformat()
     user.next_class_at = None
     user.mess_menu = None
+    catalog = catalog_from_db(db)
+    timetable = mess_timetable_from_db(db)
+    if not catalog or not timetable:
+        sync_catalog(db)
+        catalog = catalog_from_db(db)
+        timetable = mess_timetable_from_db(db)
     for dt, kind, intent, shop_id, dish_id, dish_name, cost, travel, \
-            heavy, veg, status in _judge_seed_events(monday, now):
+            heavy, veg, status in _judge_seed_events(monday, now,
+                                                     catalog, timetable):
         db.add(LearningEvent(
             user_id=user.id, ts=dt.isoformat(), weekday=dt.weekday(),
             meal=_meal_for(dt), kind=kind, intent=intent,

@@ -148,6 +148,37 @@ The **mess timetable** is the real Sagar mess menu (photo, 12 Dec
 2026; serving times in `seed_data.py`). No juice-corner entry exists:
 no standalone juice shop with a public menu was found near campus.
 
+## Real data in the database — catalog/menu sync
+
+`seed_data.py` is the verified source (provenance above), but it is
+not what live requests read. On every cold start, `store.session()`
+runs `sync_catalog()`, which upserts the 9 shops, their menu items
+and the 21 Sagar mess-default cells into DB tables
+(`catalog_shops`, `catalog_items`, `mess_menu_defaults`, plus a
+`catalog_sync_meta` singleton) in Neon/SQLite. Live snapshots —
+engine guardrails, LLM ranker candidates, chat context, commits,
+skip narration, judge-demo seeding, profile mess menu — all read
+those DB rows at request time, so the real AI works on database
+data and a DB price change flows into the next decision.
+
+Sync rules: hash-gated (active DB rows hashing to the seed hash =
+no writes, cheap cold start); stale prices/names/tags/hours/walk
+times are overwritten with verified values; shops/items dropped
+from the seed (e.g. permanently closed Sree Aryaas) are
+**deactivated, not deleted** — history references shop ids and
+enrichment still resolves their names, but inactive rows never
+reach a decision. User data, history and custom mess menus are
+never touched; new users and the judge demo get the Sagar default
+from `mess_menu_defaults`, overlaid by any menu the user saved.
+
+Verify prod without DB access: `GET /api/health?catalog=1` returns
+shop/item/mess counts, the DB catalog version hash, `matches_seed`,
+inactive-shop count, shop ids and the last sync result.
+
+Fixed demo scenarios and the benchmark still read seed constants
+directly — deliberately, so their published deterministic numbers
+never move with DB state. They are simulators, not live AI paths.
+
 ## Deploy (Vercel)
 
 Repo: `kishannothingbackup/messmind`. Vercel project deploys from
