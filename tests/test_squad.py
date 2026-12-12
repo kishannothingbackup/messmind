@@ -51,9 +51,13 @@ def _set_week(user_id, allowance, veg=False):
 
 
 def _expected_live_cap(allowance):
+    # Live cap is for the meal being decided: after 22:00 that is
+    # tomorrow's breakfast, so days_left/weekday key off meal_dt
+    # (anchor pinned to today by _set_week).
     now = store.now_ist()
-    meal, _ = engine.resolve_meal(now)
-    return engine.meal_cap_numbers(allowance, 7, now, meal,
+    meal, _, meal_dt = engine.resolve_meal_slot(now)
+    days_left = min(7, max(1, 7 - (meal_dt.date() - now.date()).days))
+    return engine.meal_cap_numbers(allowance, days_left, meal_dt, meal,
                                    seed_data.WEEKDAY_HABITS,
                                    weekly_pool=True)["meal_cap"]
 

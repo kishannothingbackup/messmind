@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from . import benchmark as bench
 from . import llm, ranking, seed_data, store
-from .engine import decide, resolve_meal
+from .engine import decide, resolve_meal, resolve_meal_slot
 
 app = FastAPI(title="MessMind", version="0.1.0",
               description="Weekly campus eating steward — decision engine API. "
@@ -374,6 +374,9 @@ def _chat_context(decision: dict, memory_report: str | None = None) -> dict:
     rec = decision.get("recommendation") or {}
     ctx = {
         "meal": decision.get("meal"),
+        "meal_weekday": decision.get("meal_weekday"),
+        "meal_date": decision.get("meal_date"),
+        "is_next_meal": decision.get("is_next_meal"),
         "recommendation": {"dish": rec.get("dish"), "shop": rec.get("shop_name"),
                            "landed_cost": rec.get("landed_cost"),
                            "type": rec.get("type")},
@@ -638,8 +641,12 @@ def chat(body: ChatIn, db: Session = Depends(get_db),
         # Scenario chat is a simulator; only live chat teaches.
         heavy, veg = store.dish_tags(pick_before.get("shop_id"),
                                      pick_before.get("dish"), db)
+        # Attribute chat learning to the meal slot's weekday
+        # (Sunday breakfast discussed Saturday night is Sunday).
+        chat_dt = (datetime.fromisoformat(decision["meal_at"])
+                   if decision.get("meal_at") else now)
         store.log_learning_event(
-            db, user_id, now, kind="chat", meal=decision.get("meal"),
+            db, user_id, chat_dt, kind="chat", meal=decision.get("meal"),
             intent=intent, shop_id=pick_before.get("shop_id"),
             dish_name=pick_before.get("dish"),
             cost=pick_before.get("landed_cost"),
@@ -705,15 +712,18 @@ def commit(body: CommitIn, db: Session = Depends(get_db),
     """Tap-to-commit: provisionally deduct the dish price. Rule: money loop."""
     user = store.get_or_create_user(db, user_id)
     now = store.now_ist()
-    meal, _ = resolve_meal(now)
+    # Attribute the commit to the meal slot: committing Sunday
+    # breakfast on Saturday night records it on Sunday (and Monday
+    # breakfast committed Sunday night lands in the new week).
+    meal, _, meal_dt = resolve_meal_slot(now)
     shop, dish = _find_dish(db, body.shop_id, body.dish_id, meal)
     if not dish:
         raise HTTPException(404, "dish not on the menu for this meal")
-    ev = store.commit_meal(db, user, now, body.shop_id, body.dish_id,
+    ev = store.commit_meal(db, user, meal_dt, body.shop_id, body.dish_id,
                            dish["name"], int(dish["price"]),
                            bool(dish.get("heavy")), meal)
     store.log_learning_event(
-        db, user_id, now, kind="commit", meal=meal,
+        db, user_id, meal_dt, kind="commit", meal=meal,
         shop_id=body.shop_id, dish_name=dish["name"],
         cost=int(dish["price"]), travel_mins=shop["walk_mins"],
         heavy=bool(dish.get("heavy")), veg=bool(dish.get("veg")))
@@ -748,11 +758,11 @@ def skip(body: SkipIn, db: Session = Depends(get_db),
     user = store.get_or_create_user(db, user_id)
     rec = store.record_skip(db, user, body.shop_id, body.reason)
     now = store.now_ist()
-    meal, _ = resolve_meal(now)
+    meal, _, meal_dt = resolve_meal_slot(now)
     # Shop-level skip: no dish is named, so heavy/veg stay unknown
     # (False) rather than guessed.
     store.log_learning_event(
-        db, user_id, now, kind="skip", meal=meal, shop_id=body.shop_id)
+        db, user_id, meal_dt, kind="skip", meal=meal, shop_id=body.shop_id)
     ranking.cache_invalidate(db, user_id)
     out = {"shop_id": body.shop_id, "skip_count": rec.count,
            "muted_until": rec.muted_until, "hidden": bool(rec.hidden)}

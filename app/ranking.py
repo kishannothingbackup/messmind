@@ -104,7 +104,10 @@ def build_ranking_context(decision: dict, snapshot: dict,
                           memory_report: str | None = None) -> dict:
     """Everything the ranker may reason about — and nothing it may
     invent beyond. Numbers come from the engine's budget block."""
-    now = datetime.fromisoformat(decision["at"])
+    # Weekday of the MEAL, not the request: Saturday 22:51 deciding
+    # Sunday breakfast must reason (and cache) as Sunday.
+    now = datetime.fromisoformat(
+        decision.get("meal_at") or decision["at"])
     budget = decision.get("budget", {})
     user = snapshot.get("user") or {}
     mess = next((c for c in decision.get("_candidate_pool", [])
@@ -112,6 +115,7 @@ def build_ranking_context(decision: dict, snapshot: dict,
     ctx = {
         "weekday": ["monday", "tuesday", "wednesday", "thursday",
                     "friday", "saturday", "sunday"][now.weekday()],
+        "meal_date": decision.get("meal_date") or now.date().isoformat(),
         "meal": decision.get("meal"),
         "is_next_meal": decision.get("is_next_meal"),
         "mess_dish_today": mess["dish"] if mess else None,
@@ -446,7 +450,12 @@ def cache_key(user_id: str, decision: dict, context: dict,
     date, meal, candidate set (ids + costs), history and context."""
     payload = {
         "user": user_id,
-        "date": str(decision.get("at", ""))[:10],
+        # Rolled meal date, not request date: Saturday dinner and
+        # the Sunday breakfast decided later that night never share
+        # a cache entry, and Saturday-night/Sunday-morning decisions
+        # for the same Sunday breakfast do.
+        "date": decision.get("meal_date")
+                or str(decision.get("at", ""))[:10],
         "meal": decision.get("meal"),
         "candidates": [[c["dish_id"], c["landed_cost"], c["shop_id"]]
                        for c in candidates],

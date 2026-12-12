@@ -103,18 +103,55 @@ def _mins_of_day(now: datetime) -> int:
     return now.hour * 60 + now.minute
 
 
-def resolve_meal(now: datetime):
-    """Rule 1. Returns (meal, is_next_meal)."""
+# Representative clock time for a next-meal decision: the moment the
+# meal is actually eaten, so shop hours / weekday scope are judged
+# then, not at the (possibly previous-evening) request time. Matches
+# the frontend day/meal picker's representative times.
+MEAL_REPRESENTATIVE_MINS = {
+    "breakfast": 8 * 60 + 15,   # 08:15
+    "lunch": 13 * 60,           # 13:00
+    "dinner": 20 * 60,          # 20:00
+}
+
+WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday",
+                 "Friday", "Saturday", "Sunday"]
+
+
+def resolve_meal_slot(now: datetime):
+    """Rule 1. Returns (meal, is_next_meal, meal_dt).
+
+    meal_dt is when the decided meal happens: `now` inside a window;
+    the representative time later today in a gap (10:45 -> today's
+    lunch, 16:00 -> today's dinner, 00:30 -> today's breakfast);
+    and TOMORROW's representative breakfast time after the dinner
+    window closes (22:00-23:59 -> next day's breakfast, date and
+    weekday rolled forward — Saturday 22:51 decides Sunday
+    breakfast, never Saturday's). Everything weekday-scoped (mess
+    menu, learned patterns, habits, shop hours, week maths) must
+    key off meal_dt, not the request clock."""
     m = _mins_of_day(now)
     for meal in MEAL_ORDER:
         start, end = MEAL_WINDOWS[meal]
         if start <= m < end:
-            return meal, False
-    # Outside a window: next upcoming meal today, else tomorrow's breakfast.
+            return meal, False, now
     for meal in MEAL_ORDER:
         if m < MEAL_WINDOWS[meal][0]:
-            return meal, True
-    return "breakfast", True
+            rep = MEAL_REPRESENTATIVE_MINS[meal]
+            return meal, True, now.replace(hour=rep // 60,
+                                           minute=rep % 60,
+                                           second=0, microsecond=0)
+    rep = MEAL_REPRESENTATIVE_MINS["breakfast"]
+    tomorrow = now + timedelta(days=1)
+    return "breakfast", True, tomorrow.replace(hour=rep // 60,
+                                               minute=rep % 60,
+                                               second=0, microsecond=0)
+
+
+def resolve_meal(now: datetime):
+    """Rule 1. Returns (meal, is_next_meal). Prefer
+    resolve_meal_slot wherever the meal's date matters."""
+    meal, is_next, _ = resolve_meal_slot(now)
+    return meal, is_next
 
 
 def _meals_left_today(now: datetime, meal: str):
@@ -495,9 +532,11 @@ def decide(snapshot: dict) -> dict:
                "unverified": False, "skip": False, "budget_confidence": False}
 
     # --- Rule 1: meal routing -------------------------------------------
-    meal, is_next = resolve_meal(now)
+    meal, is_next, meal_dt = resolve_meal_slot(now)
     if is_next:
-        trace.append(f"Outside a meal window — deciding for the next meal, {meal}.")
+        trace.append(
+            f"Outside a meal window — deciding for the next meal, "
+            f"{WEEKDAY_NAMES[meal_dt.weekday()]} {meal}.")
     else:
         trace.append(f"Current meal by the clock: {meal}.")
 
@@ -508,7 +547,7 @@ def decide(snapshot: dict) -> dict:
     days_left = max(1, int(week.get("days_left", 1)))
     money_left = allowance - confirmed - unconfirmed
     weekly_pool = bool(snapshot.get("weekly_pool"))
-    cap_numbers = meal_cap_numbers(money_left, days_left, now, meal, habits,
+    cap_numbers = meal_cap_numbers(money_left, days_left, meal_dt, meal, habits,
                                    weekly_pool=weekly_pool)
     safe_today = cap_numbers["safe_today"]
     reserve = cap_numbers["reserve"]
@@ -564,7 +603,7 @@ def decide(snapshot: dict) -> dict:
                      f"exceed money left (Rs.{money_left}).")
 
     # --- Rule 6: heavy-meal cooldown --------------------------------------
-    heavy_count = _heavy_in_window(history, now)
+    heavy_count = _heavy_in_window(history, meal_dt)
     cooldown_active = heavy_count >= COOLDOWN_HEAVY_IN_DAYS
     if cooldown_active:
         moments["cooldown"] = True
@@ -587,7 +626,11 @@ def decide(snapshot: dict) -> dict:
     # --- Class-break context (rule 7) --------------------------------------
     mins_until_class = None
     if next_class:
-        mins_until_class = int((next_class - now).total_seconds() // 60)
+        # Departure baseline is the meal itself for a next-meal
+        # decision (tomorrow's breakfast is not constrained by a
+        # class that ends before it); inside a window it is now.
+        baseline = meal_dt if is_next else now
+        mins_until_class = int((next_class - baseline).total_seconds() // 60)
         if mins_until_class < 0:
             # A class already over constrains nothing — without this, a
             # stale next_class_at blocks every outside option (the Sunday
@@ -619,7 +662,7 @@ def decide(snapshot: dict) -> dict:
             f"returns {late} mins late for class"
 
     # --- Learn & Adapt: strongest matching pattern per signal -----------
-    learned_patterns = _learned_by_kind(learned, now.weekday(), meal)
+    learned_patterns = _learned_by_kind(learned, meal_dt.weekday(), meal)
     affinity_by_shop = {p["shop_id"]: p for p in learned
                         if p.get("kind") == "shop_affinity" and p.get("shop_id")}
     if learned_patterns or affinity_by_shop:
@@ -630,7 +673,7 @@ def decide(snapshot: dict) -> dict:
     # --- Variety: has mess repeated enough to want a change? ------------
     mess_dishes = mess.get("dishes") or []
     mess_streak, ate_out_last, repeat_mess_dish = _variety_state(
-        history, now, meal,
+        history, meal_dt, meal,
         mess_dishes[0]["name"] if mess_dishes else None)
     variety_bonus = VARIETY_BONUS if (mess_streak >= 2 or repeat_mess_dish) else 0.0
     if variety_bonus:
@@ -699,7 +742,7 @@ def decide(snapshot: dict) -> dict:
     # --- Outside options: rules 6, 7, 9, 10 -------------------------------
     for shop in catalog:
         shop_id = shop["id"]
-        count, muted, hidden, last_reason = _skip_state(skips, shop_id, now.date())
+        count, muted, hidden, last_reason = _skip_state(skips, shop_id, meal_dt.date())
         if hidden:
             moments["skip"] = True
             blocked.append({"shop_id": shop_id, "shop_name": shop["name"],
@@ -711,7 +754,7 @@ def decide(snapshot: dict) -> dict:
                                "muted_until": skips[shop_id].get("muted_until"),
                                "last_reason": last_reason})
             continue
-        if not _shop_open(shop, meal, now):
+        if not _shop_open(shop, meal, meal_dt):
             blocked.append({"shop_id": shop_id, "shop_name": shop["name"],
                             "dish": None, "why": f"closed for {meal}"})
             continue
@@ -760,7 +803,7 @@ def decide(snapshot: dict) -> dict:
                 affinity=affinity_by_shop.get(shop_id))
             if adj:
                 score_parts["learned"] = adj
-            repeat = _repeat_penalty(history, now, meal,
+            repeat = _repeat_penalty(history, meal_dt, meal,
                                      dish["name"], shop_id)
             if repeat:
                 score_parts["repeat"] = repeat
@@ -885,6 +928,14 @@ def decide(snapshot: dict) -> dict:
     return {
         "meal": meal,
         "at": now.isoformat(),
+        # The meal's own date/weekday: after 22:00 these roll to
+        # tomorrow even though `at` is still tonight. Frontend
+        # heading must use meal_weekday + meal, never derive the
+        # weekday from `at` (that labelled Sunday breakfast as
+        # Saturday's).
+        "meal_at": meal_dt.isoformat(),
+        "meal_date": meal_dt.date().isoformat(),
+        "meal_weekday": WEEKDAY_NAMES[meal_dt.weekday()],
         "is_next_meal": is_next,
         "budget": {
             "allowance": allowance, "confirmed_spent": confirmed,

@@ -37,6 +37,12 @@ python -m app.benchmark                 # 40-case benchmark (spec check;
 ## The guardrail rules
 
 1. Meal routing by clock (breakfast / lunch / dinner); closed shops excluded.
+   Outside a window the decision is for the next meal, and after dinner
+   closes (22:00 IST) that is **tomorrow's breakfast**: mess menu, learned
+   patterns, shop hours, week maths and the ranking cache all key off the
+   meal's date (`meal_date` / `meal_weekday` / `meal_at` in the payload),
+   never the request clock. Saturday 22:51 decides Sunday breakfast with
+   Sunday's `days_left`; Sunday night rolls into the fresh Monday week.
 2. Mess parity — today's mess at ₹0 is always in the candidate set
    as a strong but beatable baseline, and always present in the
    alternatives when it is not the hero.

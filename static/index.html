@@ -1219,11 +1219,30 @@ function renderEyebrow(){
   el.classList.toggle("hidden", !state.at);
 }
 function renderAll(){ renderHero(false); renderBudget(); renderSquad(); renderAlts(); renderLogs(); }
+/* The decided meal's weekday comes from the payload, not the request
+   time: at 22:51 on Saturday the next meal is Sunday breakfast, so
+   deriving the day from d.at would label it "Saturday breakfast".
+   Only an old snapshot without meal_weekday falls back to d.at. */
+function mealWeekday(d){
+  if (d && typeof d.meal_weekday === "string" && d.meal_weekday.trim())
+    return d.meal_weekday.trim();
+  return (d && !isNaN(new Date(d.at)))
+    ? new Date(d.at).toLocaleDateString("en-IN", {weekday:"long"}) : "";
+}
+/* True when the decided meal falls on a different IST day than now
+   (e.g. tomorrow's breakfast viewed late tonight), so "today" labels
+   in the budget strip would name the wrong day. */
+function mealIsAnotherDay(d){
+  if (!d || typeof d.meal_date !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}/.test(d.meal_date)) return false;
+  var n = istNow();
+  var today = n.year + "-" + pad2(n.month) + "-" + pad2(n.day);
+  return d.meal_date.slice(0, 10) !== today;
+}
 function renderHero(flash){
   var d = state.data, c = state.current;
   if (!d || !c) return;
-  var dayName = isNaN(new Date(d.at)) ? "" :
-    new Date(d.at).toLocaleDateString("en-IN", {weekday:"long"});
+  var dayName = mealWeekday(d);
   $("greetingTitle").textContent =
     (d.is_next_meal ? "Next meal: " : "") +
     (dayName ? dayName + " " : "") + d.meal;
@@ -1334,9 +1353,13 @@ function renderBudget(){
   var d = state.data; if (!d) return;
   var b = d.budget;
   var spentExtra = state.committed ? state.committed.landed_cost : 0;
+  /* When the decided meal is on another day (tomorrow's breakfast),
+     name that weekday instead of calling it "today". */
+  var anotherDay = mealIsAnotherDay(d);
+  var dayWord = anotherDay ? mealWeekday(d) : "today";
   var cells = [
     ["Money left", inr(b.money_left - spentExtra), "of " + inr(b.allowance) + " allowance" + (spentExtra ? ", after this meal" : "")],
-    ["Safe today", inr(b.safe_today), b.reserve_today ? "holding back " + inr(b.reserve_today) + " for later today" : "nothing held back for later"],
+    ["Safe " + dayWord, inr(b.safe_today), b.reserve_today ? "holding back " + inr(b.reserve_today) + " for later " + (anotherDay ? "that day" : "today") : "nothing held back for later"],
     ["Meal cap", inr(b.meal_cap), "tightest cap: " + (d.group ? d.group.tightest : "your budget")],
     ["Days left", b.days_left, b.confirmed_spent ? inr(b.confirmed_spent) + " confirmed spent" : "nothing confirmed spent yet"]
   ];
@@ -1346,10 +1369,10 @@ function renderBudget(){
       "</div><div class=\"s\">" + esc(c[2]) + "</div></div>";
   }).join("") + (rollover >= 50
     ? "<div class=\"rollover\">Saved <b>" + inr(Math.round(rollover)) +
-      "</b> earlier this week \u2014 it rolled into today.</div>"
+      "</b> earlier this week \u2014 it rolled into " + dayWord + ".</div>"
     : "");
   var warns = [];
-  if (b.shortfall) warns.push("Shortfall: a later meal today is planned, but safe-today money does not cover it — this meal\u2019s cap is " + inr(b.meal_cap) + ".");
+  if (b.shortfall) warns.push("Shortfall: a later meal " + (anotherDay ? "that day" : "today") + " is planned, but " + (anotherDay ? "safe money for " + dayWord : "safe-today money") + " does not cover it — this meal\u2019s cap is " + inr(b.meal_cap) + ".");
   if (b.unconfirmed) warns.push(inr(b.unconfirmed) + " is committed but unconfirmed, so the budget is working with less certainty than usual.");
   if (b.rest_of_week_warning) warns.push("Planned eating-out for the rest of the week (" + inr(b.rest_of_week_planned) + ") exceeds the " + inr(b.money_left) + " left.");
   if (d.cooldown && d.cooldown.active) warns.push("Heavy-meal cooldown is active (" + d.cooldown.heavy_in_4_days + " heavy meals in 4 days) — heavy dishes are blocked.");
@@ -2620,10 +2643,28 @@ function istNow(){
     mins: (Number(parts.hour) % 24) * 60 + Number(parts.minute)
   };
 }
-/* The live meal, mirroring the backend's windows: breakfast to 10:30,
-   lunch to 15:30, dinner to 22:00, then tomorrow's breakfast. Between
-   windows the next meal today is the current one. */
+/* The live meal. Prefer the decided meal from the payload
+   (meal_weekday / meal_date + meal) so the chips open on the same
+   day the heading names — Sunday breakfast late on Saturday, not
+   Saturday. Without a live payload, mirror the backend's windows:
+   breakfast to 10:30, lunch to 15:30, dinner to 22:00, then
+   tomorrow's breakfast. Between windows the next meal today is
+   the current one. */
 function defaultWhen(){
+  var d = (!state.at && state.source === "live") ? state.data : null;
+  if (d && WHEN_MEAL_TIME[d.meal]){
+    var names = ["Sunday", "Monday", "Tuesday", "Wednesday",
+      "Thursday", "Friday", "Saturday"];
+    var idx = (typeof d.meal_weekday === "string")
+      ? names.indexOf(d.meal_weekday.trim()) : -1;
+    if (idx < 0 && typeof d.meal_date === "string" &&
+        /^\d{4}-\d{2}-\d{2}/.test(d.meal_date)){
+      var p = d.meal_date.slice(0, 10).split("-");
+      idx = new Date(Date.UTC(Number(p[0]), Number(p[1]) - 1,
+        Number(p[2]))).getUTCDay();
+    }
+    if (idx >= 0) return {day:idx, meal:d.meal};
+  }
   var n = istNow();
   if (n.mins < 630) return {day:n.weekday, meal:"breakfast"};
   if (n.mins < 930) return {day:n.weekday, meal:"lunch"};

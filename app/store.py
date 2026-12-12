@@ -867,16 +867,19 @@ def live_cap_for(db, friend: User, now: datetime) -> int:
     """A linked friend's cap for the current meal, from their own week
     with the engine's exact maths (safe today minus later-meal
     reserve, using their habits incl. learned dinner-out). Floor 0."""
-    from .engine import meal_cap_numbers, resolve_meal
-    wn = week_numbers(db, friend, now)
+    from .engine import meal_cap_numbers, resolve_meal_slot
+    meal, _, meal_dt = resolve_meal_slot(now)
+    # Week maths as of the meal's date: Saturday night deciding
+    # Sunday breakfast sees Sunday's days_left; Sunday night
+    # deciding Monday breakfast sees the fresh week.
+    wn = week_numbers(db, friend, meal_dt)
     money_left = (friend.weekly_allowance - wn["confirmed_spent"]
                   - wn["unconfirmed"])
-    meal, _ = resolve_meal(now)
     try:
         habits = _habits_with_learned(learned_patterns(db, friend, now))
     except Exception:  # noqa: BLE001 - seed habits are a fine fallback
         habits = seed_data.WEEKDAY_HABITS
-    return meal_cap_numbers(money_left, wn["days_left"], now, meal,
+    return meal_cap_numbers(money_left, wn["days_left"], meal_dt, meal,
                             habits, weekly_pool=True)["meal_cap"]
 
 
@@ -942,10 +945,12 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
     the database (the context-shift simulator). Without one, from live DB.
     """
     if scenario:
+        from .engine import resolve_meal_slot
+        meal, _, meal_dt = resolve_meal_slot(now)
         week_start = date.fromisoformat(scenario["week_start"])
-        days_left = min(7, max(1, 7 - (now.date() - week_start).days))
-        mess_dishes = seed_data.MESS_TIMETABLE.get(now.weekday(), {}).get(
-            _meal_for(now), [])
+        days_left = min(7, max(1, 7 - (meal_dt.date() - week_start).days))
+        mess_dishes = seed_data.MESS_TIMETABLE.get(meal_dt.weekday(), {}).get(
+            meal, [])
         return {
             "now": now.isoformat(),
             "user": {"weekly_allowance": scenario["weekly_allowance"],
@@ -975,9 +980,20 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
 
     # One meal-events load serves week numbers and recent history.
     meal_events = db.query(MealEvent).filter_by(user_id=user.id).all()
-    wn = week_numbers(db, user, now, events=meal_events)
-    from .engine import resolve_meal
-    meal, _ = resolve_meal(now)
+    from .engine import resolve_meal_slot
+    meal, _, meal_dt = resolve_meal_slot(now)
+    # Everything date-scoped keys off the meal's date, not the
+    # request clock: after 22:00 the decision is tomorrow's
+    # breakfast, so week bounds/days_left, mess menu, learned
+    # mining and squad caps all roll forward with it. Saturday
+    # 22:51 -> Sunday breakfast, days_left 1, money_left unchanged
+    # (same Mon-Sun cycle, Saturday spend still counted). Sunday
+    # 22:30 -> Monday breakfast in the next anchor cycle:
+    # days_left 7 and prior-cycle spend excluded (fresh week).
+    # Monday 00:30 is already the new day: same-day breakfast in
+    # the new cycle. The anchor is a Monday (column default /
+    # judge seed), so cycles align Mon-Sun.
+    wn = week_numbers(db, user, meal_dt, events=meal_events)
     # Live decisions read the DB catalog/mess defaults (synced from
     # verified seed data at cold start). No per-request resync: a DB
     # price change must flow into candidates/AI immediately.
@@ -987,8 +1003,8 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
         sync_catalog(db)
         catalog = catalog_from_db(db)
         timetable = mess_timetable_from_db(db)
-    mess_dishes = timetable.get(now.weekday(), {}).get(meal, [])
-    custom_dish = custom_mess_dish(user, now.weekday(), meal)
+    mess_dishes = timetable.get(meal_dt.weekday(), {}).get(meal, [])
+    custom_dish = custom_mess_dish(user, meal_dt.weekday(), meal)
     if custom_dish:
         # The user's own menu beats the seed timetable for this cell.
         mess_dishes = [{"name": custom_dish, "veg": True,
@@ -1005,7 +1021,7 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
     # A mining failure must not break the decision — fall back to no
     # learned patterns, which is exactly the pre-learning behaviour.
     try:
-        learned = learned_patterns(db, user, now)
+        learned = learned_patterns(db, user, meal_dt)
     except Exception:  # noqa: BLE001
         learned = []
     return {
@@ -1017,11 +1033,11 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
         "week": {"weekly_allowance": user.weekly_allowance,
                  "confirmed_spent": wn["confirmed_spent"],
                  "unconfirmed": wn["unconfirmed"], "days_left": wn["days_left"]},
-        "history": recent_history(db, user, now, events=meal_events),
+        "history": recent_history(db, user, meal_dt, events=meal_events),
         "mess": {"available": bool(mess_dishes), "dishes": mess_dishes},
         # Linked friends contribute their live cap + current flags;
         # empty squad -> engine caps at the user's own meal cap.
-        "squad": squad_dicts(db, user.id, now),
+        "squad": squad_dicts(db, user.id, meal_dt),
         "blind": ({"active": True, "anon_min_cap": blind.anon_min_cap,
                    "anon_veg": bool(blind.anon_veg),
                    "anon_no_deep_fried": bool(blind.anon_no_deep_fried)}
