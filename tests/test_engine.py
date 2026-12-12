@@ -6,7 +6,7 @@ import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from app import benchmark as bench
-from app.engine import decide
+from app.engine import decide, resolve_meal
 from app.seed_data import EATERIES, MESS_TIMETABLE, SCENARIOS, WEEKDAY_HABITS
 
 
@@ -18,7 +18,7 @@ def _snap_from_scenario(name):
     dt = datetime.fromisoformat(now)
     week_start = date.fromisoformat(scen["week_start"])
     days_left = max(1, 7 - (dt.date() - week_start).days)
-    meal = "lunch" if "12:" in now or "13:" in now else "dinner"
+    meal, _ = resolve_meal(dt)
     return {
         "now": now,
         "user": {"weekly_allowance": scen["weekly_allowance"], "veg": False,
@@ -30,7 +30,7 @@ def _snap_from_scenario(name):
                  "days_left": days_left},
         "history": scen.get("history", []),
         "mess": {"available": True,
-                 "dishes": MESS_TIMETABLE[dt.weekday()]["lunch"]},
+                 "dishes": MESS_TIMETABLE[dt.weekday()][meal]},
         "squad": scen.get("squad", []),
         "blind": None,
         "catalog": EATERIES,
@@ -42,7 +42,7 @@ def _snap_from_scenario(name):
 
 def test_monday_fresh_mess_first_and_cap_107():
     d = decide(_snap_from_scenario("monday"))
-    assert d["meal"] == "lunch"
+    assert d["meal"] == "breakfast"  # real menu: Mon lunch egg burji is veg-vetoed
     assert d["budget"]["safe_today"] == 107  # 750 // 7
     assert d["recommendation"]["type"] == "mess"
     assert d["budget"]["meal_cap"] == 7  # 107 - 100 Monday dinner reserve (Souq biriyani)

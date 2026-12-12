@@ -44,15 +44,15 @@ def test_get_profile_defaults_seed_prefilled():
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["name"] == "Profile Tester"
-    assert body["weekly_allowance"] == 750
+    assert body["weekly_allowance"] == 1000
     assert body["veg"] is False
     assert body["mess_menu_custom"] is False
     menu = body["mess_menu"]
     assert sorted(menu.keys()) == [str(i) for i in range(7)]
-    # Prefilled from the seed timetable; Sunday dinner is unset there.
+    # Prefilled from the seed timetable (real Sagar menu, 12 Dec 2026).
     assert menu["0"]["lunch"] == \
         seed_data.MESS_TIMETABLE[0]["lunch"][0]["name"]
-    assert menu["6"]["dinner"] == ""
+    assert menu["6"]["dinner"] == "Kanji + payar + chammanthi"
 
 
 def test_get_profile_demo_without_token():
@@ -173,3 +173,15 @@ def test_chat_set_mess_menu_missing_slots_asks(monkeypatch):
     # Nothing was invented or saved.
     profile = client.get("/api/profile", headers=h).json()
     assert profile["mess_menu_custom"] is False
+
+
+def test_seed_menu_is_real_sagar_menu():
+    mon_dinner = seed_data.MESS_TIMETABLE[0]["dinner"][0]
+    assert mon_dinner["name"] == "Chicken biriyani"
+    assert mon_dinner["veg"] is False and mon_dinner["heavy"] is True
+    sat_lunch = seed_data.MESS_TIMETABLE[5]["lunch"][0]
+    assert sat_lunch["name"] == "Sadhya + payasam"
+    # Every weekday/meal cell is filled in the real menu.
+    for day in range(7):
+        for meal in ("breakfast", "lunch", "dinner"):
+            assert seed_data.MESS_TIMETABLE[day][meal], (day, meal)

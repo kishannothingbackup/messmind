@@ -80,7 +80,7 @@ class PingIn(BaseModel):
 
 
 class OnboardingIn(BaseModel):
-    weekly_allowance: int = 750
+    weekly_allowance: int = 1000
     veg: bool = False
     no_deep_fried: bool = False
     high_protein: bool = False

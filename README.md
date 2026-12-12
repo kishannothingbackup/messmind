@@ -98,8 +98,8 @@ every price. Three honesty tiers:
 - **Estimate** — no current public price found; conservative figure
   inside the listing's range (CUSAT Restaurant only — verify on foot).
 
-Still not real: the **mess timetable** (no Sreepadam menu is published
-anywhere — needs a photo of the hostel notice board) and seven shops
+The **mess timetable** is the real Sagar mess menu (photo, 12 Dec
+2026; serving times in `seed_data.py`). Still not real: seven shops
 found but unpriced (CAFE CUSAT, Pathirakozhi, Grill B, Navya Bake Shop,
 Al Fouz Bakery, Le Hayat, Falafil Dubai). No juice-corner entry exists:
 no standalone juice shop with a public menu was found near campus.
@@ -134,7 +134,7 @@ engine only ever recommends real shops from the catalog.
 ## Known limits (honest)
 
 - Habits are seeded; LLM inference from real history is stubbed.
-- Mess timetable is a placeholder until the real one is photographed;
+- Mess timetable is the real Sagar menu (12 Dec 2026 photo);
   CUSAT Restaurant prices are estimates until checked on foot.
 - Thaal Kitchen / Thalappakatti prices are chain prices, not this
   outlet's own list; Biriyani Souq's ₹100 is review-reported.

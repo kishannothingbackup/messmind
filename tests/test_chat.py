@@ -23,7 +23,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
 
 client = TestClient(app)
-SUNDAY_DINNER = "2026-12-20T19:30:00"  # Sunday: mess closed for dinner
+SUNDAY_DINNER = "2026-12-20T19:30:00"  # Sunday dinner: mess serves kanji
 
 
 def _stub(intent, reply="noted", slots=None):
@@ -33,14 +33,14 @@ def _stub(intent, reply="noted", slots=None):
 
 
 def test_chat_cheaper_honest_when_already_cheapest(monkeypatch):
-    # Sunday dinner: the engine's top pick (1 Chapati, Rs.17) is already
-    # the cheapest fitting option, so "cheaper" must say so, not invent one.
+    # Rush: the engine's top pick is the Rs.0 mess, already the cheapest
+    # possible, so "cheaper" must say so, not invent one. (Sunday dinner
+    # used to serve here; the real menu serves kanji then, also Rs.0.)
     monkeypatch.setattr(llm, "understand_chat", _stub("cheaper"))
-    before = client.get("/api/today", params={"at": SUNDAY_DINNER}).json()
-    old_cost = before["recommendation"]["landed_cost"]
-    assert old_cost > 0, "Sunday dinner should not be the free mess"
+    before = client.get("/api/today", params={"scenario": "rush"}).json()
+    assert before["recommendation"]["landed_cost"] == 0
     r = client.post("/api/chat", json={"message": "show a cheaper option",
-                                       "at": SUNDAY_DINNER})
+                                       "scenario": "rush"})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["intent"] == "cheaper"

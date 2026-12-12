@@ -40,7 +40,7 @@ class User(Base):
     username = Column(String, nullable=True, unique=True)
     password_hash = Column(String, nullable=True)  # "salt$pbkdf2-sha256"; demo user has none
     name = Column(String, default="Kishan")
-    weekly_allowance = Column(Integer, default=750)
+    weekly_allowance = Column(Integer, default=1000)
     veg = Column(Boolean, default=False)
     no_deep_fried = Column(Boolean, default=False)
     high_protein = Column(Boolean, default=False)
@@ -707,7 +707,7 @@ def reset_user(db, user: User):
     for model in (MealEvent, SkipRecord, SquadMember, BlindSession, DecisionLog):
         db.query(model).filter_by(user_id=user.id).delete()
     db.query(Ping).delete()  # pings are global, per shop — no user_id
-    user.weekly_allowance = 750
+    user.weekly_allowance = 1000
     user.week_start = date.today().isoformat()
     db.commit()
     # Squad stays empty after reset — no default friends to re-seed.

@@ -10,8 +10,7 @@ PROVENANCE (researched 11 Dec 2026, public listings only):
   (2 min from the SOE gate) before presenting those prices as fact.
 - Walk times are estimates from map distance at 5 km/h + ~25% for real
   roads; auto times are rough (Kalamassery traffic varies).
-- The mess timetable is a PLACEHOLDER: no Sreepadam mess menu is
-  published anywhere online. It must come from the hostel notice board.
+- The mess timetable is the real Sagar mess menu (photo, 12 Dec 2026).
 - Shops with no verifiable prices at all (CAFE CUSAT, Pathirakozhi,
   Grill B, Navya Bake Shop, Al Fouz Bakery, Le Hayat, Falafil Dubai)
   are NOT seeded — add them only after an on-foot price check.
@@ -202,46 +201,48 @@ EATERIES = [
 ]
 
 # ---------------------------------------------------------------- mess timetable
-# PLACEHOLDER — no Sreepadam Men's Hostel mess menu is published anywhere
-# online (checked 11 Dec 2026). These dishes are the previous demo's
-# plausible South Indian hostel menu. Replace with the real notice-board
-# timetable before presenting mess dishes as fact.
+# REAL MENU — Sagar mess menu photo, 12 Dec 2026 (Kishan). Serving
+# times: breakfast 8:00-8:40, lunch 12:10-12:40 (main campus
+# 1:10-1:45; Sat/Sun lunch 1:00-1:45), dinner 7:45-8:30.
 # weekday (0=Mon) -> meal -> dishes. Mess is a Rs.0 eatery, 2 min walk.
+# Flags are honest readings of the dish names: biriyani/majboos/ghee
+# rice + chicken curry/sadhya/Sunday lunch = heavy; chicken fry, fish
+# fry and chilli gobi = fried; egg burji = non-veg but neither.
 MESS_TIMETABLE = {
     0: {  # Monday
-        "breakfast": [{"name": "Idli + Sambar", "veg": True, "fried": False, "heavy": False}],
-        "lunch": [{"name": "Brown Rice, Sambar, Cabbage Thoran & Curd", "veg": True, "fried": False, "heavy": False}],
-        "dinner": [{"name": "Chapati + Veg Kurma", "veg": True, "fried": False, "heavy": False}],
+        "breakfast": [{"name": "Uppumavu + robust + Boost/tea", "veg": True, "fried": False, "heavy": False}],
+        "lunch": [{"name": "Meals + egg burji + sambar", "veg": False, "fried": False, "heavy": False}],
+        "dinner": [{"name": "Chicken biriyani", "veg": False, "fried": False, "heavy": True}],
     },
     1: {  # Tuesday
-        "breakfast": [{"name": "Puttu + Kadala Curry", "veg": True, "fried": False, "heavy": False}],
-        "lunch": [{"name": "Rice, Dal, Beetroot Thoran & Papad", "veg": True, "fried": False, "heavy": False}],
-        "dinner": [{"name": "Dosa + Sambar", "veg": True, "fried": False, "heavy": False}],
+        "breakfast": [{"name": "Puttu + kadala/cherupayar + tea", "veg": True, "fried": False, "heavy": False}],
+        "lunch": [{"name": "Meals + parippu curry + chicken fry", "veg": False, "fried": True, "heavy": False}],
+        "dinner": [{"name": "Appam/idiyappam + green peas + kattan", "veg": True, "fried": False, "heavy": False}],
     },
     2: {  # Wednesday
-        "breakfast": [{"name": "Appam + Veg Stew", "veg": True, "fried": False, "heavy": False}],
-        "lunch": [{"name": "Rice, Sambar, Beans Thoran & Curd", "veg": True, "fried": False, "heavy": False}],
-        "dinner": [{"name": "Chapati + Dal Curry", "veg": True, "fried": False, "heavy": False}],
+        "breakfast": [{"name": "Dosa + chutney/sambar + tea", "veg": True, "fried": False, "heavy": False}],
+        "lunch": [{"name": "Meals + veg curry + kaaya thoran", "veg": True, "fried": False, "heavy": False}],
+        "dinner": [{"name": "Ghee rice + chicken curry", "veg": False, "fried": False, "heavy": True}],
     },
     3: {  # Thursday
-        "breakfast": [{"name": "Idli + Sambar", "veg": True, "fried": False, "heavy": False}],
-        "lunch": [{"name": "Rice, Rasam, Potato Thoran & Curd", "veg": True, "fried": False, "heavy": False}],
-        "dinner": [{"name": "Rice + Veg Kurma", "veg": True, "fried": False, "heavy": False}],
+        "breakfast": [{"name": "Puttu + kadala/cherupayar + tea", "veg": True, "fried": False, "heavy": False}],
+        "lunch": [{"name": "Meals + soya bean + moru curry", "veg": True, "fried": False, "heavy": False}],
+        "dinner": [{"name": "Chicken majboos + mayonnaise", "veg": False, "fried": False, "heavy": True}],
     },
     4: {  # Friday
-        "breakfast": [{"name": "Dosa + Chutney", "veg": True, "fried": False, "heavy": False}],
-        "lunch": [{"name": "Rice, Sambar, Cabbage Thoran & Egg Curry", "veg": False, "fried": False, "heavy": False}],
-        "dinner": [{"name": "Chapati + Chicken Curry", "veg": False, "fried": False, "heavy": False}],
+        "breakfast": [{"name": "Uppumavu + robust + tea/coffee", "veg": True, "fried": False, "heavy": False}],
+        "lunch": [{"name": "Meals + fish fry + veg curry", "veg": False, "fried": True, "heavy": False}],
+        "dinner": [{"name": "Porotta + chilli gobi + black tea", "veg": True, "fried": True, "heavy": False}],
     },
     5: {  # Saturday
-        "breakfast": [{"name": "Puttu + Banana", "veg": True, "fried": False, "heavy": False}],
-        "lunch": [{"name": "Rice, Dal, Carrot Thoran & Curd", "veg": True, "fried": False, "heavy": False}],
-        "dinner": [{"name": "Dosa + Veg Kurma", "veg": True, "fried": False, "heavy": False}],
+        "breakfast": [{"name": "Idli + sambar/chutney + tea", "veg": True, "fried": False, "heavy": False}],
+        "lunch": [{"name": "Sadhya + payasam", "veg": True, "fried": False, "heavy": True}],
+        "dinner": [{"name": "Chapati + kadala/stew + black tea", "veg": True, "fried": False, "heavy": False}],
     },
     6: {  # Sunday
-        "breakfast": [{"name": "Idli + Sambar", "veg": True, "fried": False, "heavy": False}],
-        "lunch": [{"name": "Rice, Sambar, Thoran & Payasam", "veg": True, "fried": False, "heavy": False}],
-        "dinner": [],  # mess closed Sunday dinner
+        "breakfast": [{"name": "Bread + jam/Milkmaid + tea", "veg": True, "fried": False, "heavy": False}],
+        "lunch": [{"name": "Ghee rice + beef/chicken curry + raita", "veg": False, "fried": False, "heavy": True}],
+        "dinner": [{"name": "Kanji + payar + chammanthi", "veg": True, "fried": False, "heavy": False}],
     },
 }
 
@@ -267,12 +268,16 @@ WEEKDAY_HABITS = {
 # unconfirmed are rupees spent this week. history: recent meals.
 # Re-derived 11 Dec 2026 from the real catalog:
 # Monday safe burn Rs.107, dinner reserve Rs.100 -> meal cap Rs.7.
+# Clock is Monday breakfast (8:20): with the real Sagar menu, Monday
+# lunch is egg burji, which the scenario's veg squad member vetoes, so
+# lunch honestly has no fitting pick at a Rs.7 cap. Breakfast keeps
+# every number above identical and the mess pick real.
 # Thursday Rs.190 left, safe Rs.47, dinner reserve Rs.100 no longer fits.
 # Wednesday rush cap Rs.84, class at 2, Aryaas chapati tight by auto.
 SCENARIOS = {
     "monday": {
         "label": "Monday Fresh",
-        "now": "2026-12-14T12:40:00",
+        "now": "2026-12-14T08:20:00",
         "week_start": "2026-12-14",
         "weekly_allowance": 750,
         "confirmed_spent": 0,
