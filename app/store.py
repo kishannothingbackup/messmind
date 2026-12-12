@@ -239,11 +239,24 @@ _Session = None
 
 def session():
     global _engine, _Session
-    if _engine is None:
-        _engine = get_engine()
-        Base.metadata.create_all(_engine)
-        _ensure_auth_columns(_engine)
-        _Session = sessionmaker(bind=_engine)
+    if _Session is None:
+        # Build into locals and only publish the globals once every
+        # step has succeeded. If create_all/migrations raise (e.g. a
+        # transient Neon failure while creating a new table), the
+        # globals stay None, the original exception propagates (so
+        # /api/health shows the real error), and the next call in
+        # this warm instance retries init instead of failing forever
+        # with "'NoneType' object is not callable".
+        engine = get_engine()
+        try:
+            Base.metadata.create_all(engine)
+            _ensure_auth_columns(engine)
+            session_factory = sessionmaker(bind=engine)
+        except Exception:
+            engine.dispose()
+            raise
+        _engine = engine
+        _Session = session_factory
     return _Session()
 
 
