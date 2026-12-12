@@ -19,7 +19,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from . import benchmark as bench
@@ -58,6 +58,10 @@ class SquadIn(BaseModel):
     source: str = "dated"
     veg: bool = False
     no_deep_fried: bool = False
+
+
+class FriendIn(BaseModel):
+    email: str
 
 
 class BlindIn(BaseModel):
@@ -849,10 +853,48 @@ def demo_seed_learned(db: Session = Depends(get_db),
 def get_squad(db: Session = Depends(get_db),
               user_id: str = Depends(get_current_user)):
     store.get_or_create_user(db, user_id)
-    return [{"name": m.name, "cap": m.cap, "source": m.source,
-             "set_days_ago": m.set_days_ago, "veg": bool(m.veg),
-             "no_deep_fried": bool(m.no_deep_fried)}
-            for m in db.query(store.SquadMember).filter_by(user_id=user_id).all()]
+    return store.squad_dicts(db, user_id, store.now_ist())
+
+
+@app.post("/api/squad/friend")
+def add_friend(body: FriendIn, db: Session = Depends(get_db),
+               user_id: str = Depends(get_current_user)):
+    """Add a real registered user to the squad by email. Their cap
+    and veg flags are then read live from their own week/profile."""
+    store.get_or_create_user(db, user_id)
+    email = body.email.strip().lower()
+    friend = (db.query(store.User)
+              .filter(func.lower(store.User.email) == email).first())
+    if not friend:
+        raise HTTPException(404, "No MessMind account with that email")
+    if friend.id == user_id:
+        raise HTTPException(400, "You cannot add yourself")
+    if db.query(store.SquadMember).filter_by(
+            user_id=user_id, friend_user_id=friend.id).first():
+        raise HTTPException(400, "Already in your squad")
+    now = store.now_ist()
+    member = store.SquadMember(
+        user_id=user_id, friend_user_id=friend.id,
+        name=friend.name or email.split("@")[0],
+        cap=store.live_cap_for(db, friend, now),
+        source="live", set_days_ago=0,
+        veg=bool(friend.veg), no_deep_fried=bool(friend.no_deep_fried))
+    db.add(member)
+    db.commit()
+    db.refresh(member)
+    return store.squad_member_dict(db, member, now)
+
+
+@app.delete("/api/squad/{member_id}")
+def delete_squad_member(member_id: int, db: Session = Depends(get_db),
+                        user_id: str = Depends(get_current_user)):
+    member = db.query(store.SquadMember).filter_by(
+        id=member_id, user_id=user_id).first()
+    if not member:
+        raise HTTPException(404, "No such squad member")
+    db.delete(member)
+    db.commit()
+    return {"ok": True}
 
 
 @app.post("/api/squad")
@@ -910,11 +952,7 @@ def register(body: RegisterIn, db: Session = Depends(get_db)):
                       name=body.name)
     db.add(user)
     db.commit()
-    for m in seed_data.DEFAULT_SQUAD:
-        db.add(store.SquadMember(user_id=user.id, name=m["name"], cap=m["cap"],
-                                 source=m["source"], set_days_ago=m["set_days_ago"],
-                                 veg=m["veg"], no_deep_fried=m["no_deep_fried"]))
-    db.commit()
+    # Empty squad at birth: friends join by registered email only.
     token = store.create_token(db, user.id)
     return {"token": token,
             "user": {"id": user.id, "email": user.email, "name": user.name}}

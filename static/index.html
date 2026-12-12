@@ -106,9 +106,30 @@
   .appbar-in{max-width:1180px;margin:0 auto;padding:8px 10px 8px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;
     background:var(--surface);border:1px solid var(--line);border-radius:24px;box-shadow:var(--soft)}
   .appbar .spacer{flex:1}
-  .segments{display:flex;background:var(--surface2);border-radius:16px;padding:4px;gap:2px;box-shadow:inset 0 2px 5px rgba(146,84,36,.18)}
-  .segments button{border:0;background:transparent;color:var(--muted);font-weight:800;font-size:.87rem;border-radius:12px;padding:0 15px;min-height:38px}
-  .segments button[aria-pressed="true"]{background:var(--coral);color:#fff7ec}
+  .when-btn{display:inline-flex;align-items:center;gap:8px;border:2px solid var(--line);
+    background:var(--surface2);color:var(--ink);border-radius:16px;padding:0 16px;
+    font-weight:800;font-size:.9rem;min-height:44px}
+  .when-btn svg{width:19px;height:19px;flex:none}
+  .when-btn:hover{border-color:var(--coral)}
+  .when-btn.picked{background:var(--butter);border-color:var(--butter);color:#4a2c05}
+  .when-panel{max-width:1180px;margin:10px auto 0;background:var(--surface);
+    border:1px solid var(--line);border-radius:24px;box-shadow:var(--soft);
+    padding:18px 20px;display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end}
+  .when-panel .when-field{display:flex;flex-direction:column;gap:6px}
+  .when-panel label{font-size:.85rem;font-weight:800;color:var(--muted);padding-left:2px}
+  .when-panel input{min-height:52px;border:2px solid var(--line);border-radius:14px;
+    padding:0 14px;background:var(--surface2);color:var(--ink);font-weight:700;color-scheme:light dark}
+  .when-panel input:focus{border-color:var(--coral);outline:none}
+  .when-actions{display:flex;gap:10px;flex-wrap:wrap;margin-left:auto}
+  .btn-when-show{background:var(--coral);color:#fff7ec;min-height:52px;padding:0 24px;box-shadow:var(--btn-clay)}
+  .btn-when-now{background:transparent;border:2px solid var(--line);color:var(--ink);min-height:52px;padding:0 22px}
+  .btn-when-now:hover{border-color:var(--coral);color:var(--coral-deep)}
+  @media (max-width:640px){
+    .when-panel .when-field{flex:1 1 140px}
+    .when-panel input{width:100%}
+    .when-actions{margin-left:0;width:100%}
+    .when-actions .btn{flex:1;padding:0 12px}
+  }
   .status{font-size:.82rem;font-weight:700;color:var(--muted)}
   .status.live{display:none}
   .status.snapshot{background:var(--warn-bg);color:var(--warn-ink);border-radius:12px;padding:7px 12px;font-weight:800}
@@ -174,8 +195,6 @@
   @media (max-width:860px){
     .appbar{top:8px;padding:0 10px}
     .appbar-in{border-radius:22px;padding:10px 14px;gap:10px}
-    .segments{order:3;width:100%}
-    .segments button{flex:1;padding:0 6px;font-size:.83rem}
     main{padding:14px 14px 20px}
     .greeting{margin:2px 4px 12px}
     .greeting p{display:none}
@@ -199,6 +218,13 @@
   .warn{margin-top:12px;background:var(--warn-bg);color:var(--warn-ink);border-radius:18px;padding:12px 18px;line-height:1.5;font-size:.92rem;font-weight:700}
   @media (max-width:700px){ .budget{grid-template-columns:1fr 1fr} .budget>div{padding:11px 16px} .budget .v{font-size:1.2rem} }
 
+  .squad-strip{margin-top:14px;background:var(--surface);border:1px solid var(--line);
+    border-radius:26px;padding:14px 20px;box-shadow:var(--soft);
+    display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+  .squad-strip .squad-label{font-weight:900}
+  .squad-strip .squad-solo{color:var(--muted);font-weight:600;line-height:1.5}
+  .squad-chip{border-radius:999px;padding:7px 14px;font-size:.87rem;font-weight:800;background:var(--tint1)}
+  .squad-chip.tightest{background:var(--butter);color:#4a2c05}
   .alts-section{margin-top:36px}
   #altsList{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
   #altsList .empty{grid-column:1/-1}
@@ -419,6 +445,24 @@
   .btn-reset.confirming{background:var(--danger);border-color:var(--danger);color:#fff7ec}
   .btn-demo:disabled,.btn-reset:disabled{opacity:.55;cursor:wait}
   @media (max-width:700px){ .learned-actions .btn{flex:1 1 100%} }
+
+  /* ---------- Friends ---------- */
+  .friend-rows{display:flex;flex-direction:column;gap:10px;margin-top:16px}
+  .friend-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+    background:var(--surface2);border-radius:18px;padding:13px 18px}
+  .friend-row .grow{flex:1 1 180px;min-width:0}
+  .friend-row .t{font-weight:900}
+  .friend-row .s{color:var(--muted);font-size:.87rem;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
+  .friend-row .cap{font-weight:900;white-space:nowrap}
+  .friend-row .cap small{display:block;font-size:.75rem;font-weight:700;color:var(--muted);text-align:right}
+  .btn-remove{background:transparent;border:2px solid var(--line);color:var(--danger);
+    border-radius:14px;padding:0 18px;font-weight:900;min-height:46px}
+  .btn-remove:hover{border-color:var(--danger)}
+  .btn-remove.confirming{background:var(--danger);border-color:var(--danger);color:#fff7ec}
+  .btn-remove:disabled{opacity:.55;cursor:wait}
+  .friends-empty{color:var(--muted);line-height:1.65;font-weight:600;margin:16px 0 0}
+  .friends-msg{margin-top:12px}
+  .friends-msg:empty{display:none}
   footer{max-width:1180px;margin:0 auto;padding:0 24px 150px;color:var(--muted);font-size:.89rem;line-height:1.6;font-weight:600}
   .loading{opacity:.55;pointer-events:none}
 </style>
@@ -466,15 +510,28 @@
   <header class="appbar">
     <div class="appbar-in">
       <div class="wordmark"><span class="leaf"></span>MessMind</div>
-      <nav class="segments" aria-label="Scenario">
-        <button type="button" data-scenario="live" aria-pressed="true">Live</button>
-        <button type="button" data-scenario="monday" aria-pressed="false">Monday</button>
-        <button type="button" data-scenario="thursday" aria-pressed="false">Thursday</button>
-        <button type="button" data-scenario="rush" aria-pressed="false">Rush</button>
-      </nav>
+      <button class="when-btn" id="whenBtn" type="button" aria-expanded="false" aria-controls="whenPanel"
+        aria-label="Choose the day and time for the recommendation">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M3.5 10h17"/><path d="M8 3v4"/><path d="M16 3v4"/></svg>
+        <span id="whenBtnLabel">Now</span>
+      </button>
       <div class="spacer"></div>
       <span class="status" id="statusPill" role="status"><span id="statusText">Connecting…</span></span>
       <button class="signout" id="signOutBtn" type="button">Sign out</button>
+    </div>
+    <div class="when-panel hidden" id="whenPanel">
+      <div class="when-field">
+        <label for="whenDate">Day</label>
+        <input id="whenDate" type="date" />
+      </div>
+      <div class="when-field">
+        <label for="whenTime">Time</label>
+        <input id="whenTime" type="time" />
+      </div>
+      <div class="when-actions">
+        <button class="btn btn-when-now" id="whenNowBtn" type="button">Back to now</button>
+        <button class="btn btn-when-show" id="whenShowBtn" type="button">Show recommendation</button>
+      </div>
     </div>
   </header>
 
@@ -510,6 +567,7 @@
 
     <div class="budget" id="budgetStrip" aria-label="Budget"></div>
     <p class="warn hidden" id="budgetWarn" role="status"></p>
+    <div class="squad-strip hidden" id="squadStrip" aria-label="Who you are eating with"></div>
 
     <section class="chat" aria-labelledby="chatTitle">
       <div class="chat-head">
@@ -531,7 +589,7 @@
 
     <section class="alts-section" aria-labelledby="altsTitle">
       <h3 id="altsTitle">Other places that fit</h3>
-      <p class="lede">These also clear the budget cap, your group&rsquo;s caps, and the heavy-meal cooldown.</p>
+      <p class="lede" id="altsLede">These also clear the budget cap and the heavy-meal cooldown.</p>
       <div id="altsList"></div>
     </section>
 
@@ -572,6 +630,17 @@
         </div>
         <div class="pf-log" id="pfChatLog" aria-live="polite"></div>
       </section>
+      <section class="card" aria-labelledby="friendsTitle">
+        <h3 id="friendsTitle">Friends</h3>
+        <p class="lede">Add friends by the email they registered with. Their live budget cap then counts in group picks, so the pick fits everyone&rsquo;s money.</p>
+        <form class="chat-form" id="friendForm">
+          <input id="friendEmail" type="email" placeholder="friend@cusat.ac.in" autocomplete="off"
+            aria-label="Friend&rsquo;s registered email" />
+          <button type="submit" id="friendAddBtn">Add friend</button>
+        </form>
+        <p class="save-msg friends-msg" id="friendsMsg" role="status"></p>
+        <div id="friendsList"><p class="friends-empty">Loading your friends…</p></div>
+      </section>
       <div id="learnedBody">
         <section class="card"><p class="lede" style="margin:0">Loading what MessMind has learned…</p></section>
       </div>
@@ -598,17 +667,19 @@
 "use strict";
 var API = "https://messmind-backup20.vercel.app";
 var SNAPSHOT_AT = "11 Dec 2026, 7:46 pm IST";
-const FALLBACK={"live":{"meal":"dinner","at":"2026-12-11T19:46:22.108492","is_next_meal":false,"budget":{"allowance":750,"confirmed_spent":0,"unconfirmed":0,"money_left":750,"days_left":10,"safe_today":75,"reserve_today":0,"meal_cap":75,"shortfall":false,"rest_of_week_planned":865,"rest_of_week_warning":true},"group":{"cap":75,"tightest":"your budget","members":[{"name":"Rahul","cap":120,"source":"live"},{"name":"Arjun","cap":80,"source":"dated"}],"blind":false},"cooldown":{"active":false,"heavy_in_4_days":0},"recommendation":{"type":"outside","shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"1 Chapati","dish_id":"aryaas_chapati_d","landed_cost":17,"travel_mins":22,"travel_mode":"walk","score":93.2,"tight":false,"unverified":true,"reasons":["Rs.17/head (walk)","veg","light","Unverified availability \u00b7 no recent ping"]},"alternatives":[{"type":"outside","shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Chapati + Dal Curry","dish_id":"cus_chapati_dal","landed_cost":50,"travel_mins":3,"travel_mode":"walk","score":80.0,"tight":false,"unverified":true,"reasons":["Rs.50/head (walk)","veg","light","Unverified availability \u00b7 no recent ping"]}],"blocked":[{"shop_id":"mess","shop_name":"Hostel Mess","dish":"Chapati + Chicken Curry","why":"non-veg, but someone in the group is veg"},{"shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Egg Curry + Parotta","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Normal Chicken Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Full Meat Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Al Taza Special Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Plate Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Butter Chicken","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Garlic Chicken","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Chicken Schezwan Fried Rice","why":"non-veg, but someone in the group is veg"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"Ghee Roast Dosa","why":"Rs.90/head over the Rs.75 cap"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"Paneer Butter Masala","why":"Rs.140/head over the Rs.75 cap"},{"shop_id":"biriyani_souq","shop_name":"Biriyani Souq","dish":null,"why":"closed for dinner"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Beef Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Mutton Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Egg Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Alfaham Chicken (Normal)","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Chicken Biriyani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Ghee Rice","why":"Rs.140/head over the Rs.75 cap"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Thalappakatti Chicken Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Mutton Kola Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Veg Meals","why":"Rs.199/head over the Rs.75 cap"}],"muted":[],"trace":["Current meal by the clock: dinner.","No later out-meal to reserve for \u2014 dinner cap is safe today, Rs.75.","Rest-of-week warning: planned outs of Rs.865 exceed money left (Rs.750).","Group intersection: tightest cap is your budget at Rs.75/head.","Mess is serving but every dish is vetoed or in cooldown.","Top outside pick: Hotel Sree Aryaas (Pure Veg) \u2014 1 Chapati."],"moments":{"cooldown":false,"class_break":false,"group":true,"unverified":true,"skip":false,"budget_confidence":false},"explanation":"At Hotel Sree Aryaas (Pure Veg), 1 chapati is Rs.17 a head for walk-ins, and today's safe amount is Rs.75."},"monday":{"meal":"lunch","at":"2026-12-14T12:40:00","is_next_meal":false,"budget":{"allowance":750,"confirmed_spent":0,"unconfirmed":0,"money_left":750,"days_left":7,"safe_today":107,"reserve_today":100,"meal_cap":7,"shortfall":false,"rest_of_week_planned":510,"rest_of_week_warning":false},"group":{"cap":7,"tightest":"your budget","members":[{"name":"Rahul","cap":120,"source":"live"},{"name":"Arjun","cap":80,"source":"dated"}],"blind":false},"cooldown":{"active":false,"heavy_in_4_days":0},"recommendation":{"type":"mess","shop_id":"mess","shop_name":"Hostel Mess","dish":"Brown Rice, Sambar, Cabbage Thoran & Curd","dish_id":"mess_lunch","landed_cost":0,"travel_mins":2,"travel_mode":"walk","score":100.0,"tight":false,"unverified":false,"reasons":["Rs.0 extra \u2014 mess is serving now"]},"alternatives":[],"blocked":[{"shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Veg Meals","why":"Rs.80/head over the Rs.7 cap"},{"shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Egg Curry + Parotta","why":"non-veg, but someone in the group is veg"},{"shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Chicken Curry + Rice","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Normal Chicken Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Veg Roll","why":"Rs.110/head over the Rs.7 cap"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Paneer Roll","why":"Rs.200/head over the Rs.7 cap"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Butter Chicken","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Egg Fried Rice","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Chicken Noodles","why":"non-veg, but someone in the group is veg"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"Veg Biryani","why":"Rs.90/head over the Rs.7 cap"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"Masala Dosa","why":"Rs.100/head over the Rs.7 cap"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"1 Chapati","why":"Rs.17/head over the Rs.7 cap"},{"shop_id":"biriyani_souq","shop_name":"Biriyani Souq","dish":"Chicken Biriyani","why":"non-veg, but someone in the group is veg"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Egg Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Beef Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Chicken Biriyani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Veg Biriyani","why":"Rs.200/head over the Rs.7 cap"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Chicken Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Thalappakatti Chicken Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Veg Biryani","why":"Rs.275/head over the Rs.7 cap"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Egg Biryani","why":"non-veg, but someone in the group is veg"}],"muted":[],"trace":["Current meal by the clock: lunch.","Holding back Rs.100 for dinner (~Rs.100) before pricing lunch (safe today Rs.107).","Group intersection: tightest cap is your budget at Rs.7/head.","Mess wins: Rs.0, meets every rule, and beats going out on cost."],"moments":{"cooldown":false,"class_break":false,"group":true,"unverified":true,"skip":false,"budget_confidence":false},"explanation":"Mess wins today \u2014 Brown Rice, Sambar, Cabbage Thoran & Curd for Rs.0. You have Rs.750 left for 7 days."},"thursday":{"meal":"lunch","at":"2026-12-17T12:40:00","is_next_meal":false,"budget":{"allowance":750,"confirmed_spent":460,"unconfirmed":100,"money_left":190,"days_left":4,"safe_today":47,"reserve_today":100,"meal_cap":0,"shortfall":true,"rest_of_week_planned":410,"rest_of_week_warning":true},"group":{"cap":0,"tightest":"your budget","members":[{"name":"Rahul","cap":120,"source":"live"},{"name":"Arjun","cap":80,"source":"dated"}],"blind":false},"cooldown":{"active":true,"heavy_in_4_days":2},"recommendation":{"type":"mess","shop_id":"mess","shop_name":"Hostel Mess","dish":"Rice, Rasam, Potato Thoran & Curd","dish_id":"mess_lunch","landed_cost":0,"travel_mins":2,"travel_mode":"walk","score":100.0,"tight":false,"unverified":false,"reasons":["Rs.0 extra \u2014 mess is serving now"]},"alternatives":[],"blocked":[{"shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Veg Meals","why":"Rs.80/head over the Rs.0 cap"},{"shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Egg Curry + Parotta","why":"non-veg, but someone in the group is veg"},{"shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Chicken Curry + Rice","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Normal Chicken Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Veg Roll","why":"Rs.110/head over the Rs.0 cap"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Paneer Roll","why":"Rs.200/head over the Rs.0 cap"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Butter Chicken","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Egg Fried Rice","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Chicken Noodles","why":"non-veg, but someone in the group is veg"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"Veg Biryani","why":"heavy dish, cooldown active (2 heavy in 4d)"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"Masala Dosa","why":"Rs.100/head over the Rs.0 cap"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"1 Chapati","why":"Rs.17/head over the Rs.0 cap"},{"shop_id":"biriyani_souq","shop_name":"Biriyani Souq","dish":"Chicken Biriyani","why":"non-veg, but someone in the group is veg"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Egg Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Beef Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Chicken Biriyani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Veg Biriyani","why":"heavy dish, cooldown active (2 heavy in 4d)"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Chicken Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Thalappakatti Chicken Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Veg Biryani","why":"heavy dish, cooldown active (2 heavy in 4d)"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Egg Biryani","why":"non-veg, but someone in the group is veg"}],"muted":[],"trace":["Current meal by the clock: lunch.","Shortfall: dinner (~Rs.100) planned for later today, but safe today is only Rs.47 \u2014 lunch cap is Rs.0.","Budget confidence: Rs.190 left, Rs.100 unconfirmed.","Rest-of-week warning: planned outs of Rs.410 exceed money left (Rs.190).","Heavy-meal cooldown active: 2 heavy meals in 4 days \u2014 heavy dishes blocked.","Group intersection: tightest cap is your budget at Rs.0/head.","Mess wins: Rs.0, meets every rule, and beats going out on cost."],"moments":{"cooldown":true,"class_break":false,"group":true,"unverified":true,"skip":false,"budget_confidence":true},"explanation":"Mess wins today \u2014 Rice, Rasam, Potato Thoran & Curd for Rs.0. You have Rs.190 left for 4 days."},"rush":{"meal":"lunch","at":"2026-12-16T13:25:00","is_next_meal":false,"budget":{"allowance":750,"confirmed_spent":330,"unconfirmed":0,"money_left":420,"days_left":5,"safe_today":84,"reserve_today":0,"meal_cap":84,"shortfall":false,"rest_of_week_planned":510,"rest_of_week_warning":true},"group":{"cap":80,"tightest":"Arjun","members":[{"name":"Rahul","cap":120,"source":"live"},{"name":"Arjun","cap":80,"source":"dated"}],"blind":false},"cooldown":{"active":false,"heavy_in_4_days":1},"recommendation":{"type":"mess","shop_id":"mess","shop_name":"Hostel Mess","dish":"Rice, Sambar, Beans Thoran & Curd","dish_id":"mess_lunch","landed_cost":0,"travel_mins":2,"travel_mode":"walk","score":100.0,"tight":false,"unverified":false,"reasons":["Rs.0 extra \u2014 mess is serving now","Saves Rs.42/head vs the cheapest outside option"]},"alternatives":[{"type":"outside","shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"1 Chapati","dish_id":"aryaas_chapati","landed_cost":42,"travel_mins":5,"travel_mode":"auto","score":74.2,"tight":true,"unverified":true,"reasons":["Rs.42/head (auto)","auto saves 17 mins","veg","light","Tight: 7 mins to spare (auto saves 17 mins)","Unverified availability \u00b7 no recent ping"]},{"type":"outside","shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Veg Meals","dish_id":"cus_veg_meals","landed_cost":80,"travel_mins":3,"travel_mode":"walk","score":70.0,"tight":false,"unverified":true,"reasons":["Rs.80/head (walk)","veg","light","Unverified availability \u00b7 no recent ping"]}],"blocked":[{"shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Egg Curry + Parotta","why":"non-veg, but someone in the group is veg"},{"shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Chicken Curry + Rice","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Normal Chicken Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Veg Roll","why":"Rs.135/head over the Rs.80 cap"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Paneer Roll","why":"Rs.225/head over the Rs.80 cap"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Butter Chicken","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Egg Fried Rice","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Chicken Noodles","why":"non-veg, but someone in the group is veg"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"Veg Biryani","why":"Rs.115/head over the Rs.80 cap"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"Masala Dosa","why":"Rs.125/head over the Rs.80 cap"},{"shop_id":"biriyani_souq","shop_name":"Biriyani Souq","dish":"Chicken Biriyani","why":"non-veg, but someone in the group is veg"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Egg Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Beef Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Chicken Biriyani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Veg Biriyani","why":"Rs.225/head over the Rs.80 cap"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Chicken Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Thalappakatti Chicken Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Veg Biryani","why":"Rs.300/head over the Rs.80 cap"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Egg Biryani","why":"non-veg, but someone in the group is veg"}],"muted":[],"trace":["Current meal by the clock: lunch.","No later out-meal to reserve for \u2014 lunch cap is safe today, Rs.84.","Rest-of-week warning: planned outs of Rs.510 exceed money left (Rs.420).","Group intersection: tightest cap is Arjun at Rs.80/head.","Mess wins: Rs.0, meets every rule, and beats going out on cost."],"moments":{"cooldown":false,"class_break":true,"group":true,"unverified":true,"skip":false,"budget_confidence":false},"explanation":"Mess wins today \u2014 Rice, Sambar, Beans Thoran & Curd for Rs.0. It saves you Rs.42 a head over eating out. You have Rs.420 left for 5 days."},"week":{"allowance":750,"confirmed_spent":0,"unconfirmed":0,"days_left":10,"week_start":"2026-12-14","history":[],"pending_commits":[],"habits":{"monday":{"dinner_out":true,"dinner_typical":100,"lunch_out":false,"lunch_typical":0},"tuesday":{"dinner_out":false,"dinner_typical":0,"lunch_out":false,"lunch_typical":0},"wednesday":{"dinner_out":false,"dinner_typical":0,"lunch_out":false,"lunch_typical":0},"thursday":{"dinner_out":true,"dinner_typical":100,"lunch_out":false,"lunch_typical":0},"friday":{"dinner_out":true,"dinner_typical":155,"lunch_out":false,"lunch_typical":0},"saturday":{"dinner_out":true,"dinner_typical":155,"lunch_out":true,"lunch_typical":100},"sunday":{"dinner_out":false,"dinner_typical":0,"lunch_out":false,"lunch_typical":0}}},"scenarios":{"monday":{"label":"Monday Fresh","now":"2026-12-14T12:40:00"},"thursday":{"label":"Thursday Tight + Cooldown","now":"2026-12-17T12:40:00"},"rush":{"label":"1:25 PM Rush","now":"2026-12-16T13:25:00"}}};
+const FALLBACK={"live":{"meal":"dinner","at":"2026-12-11T19:46:22.108492","is_next_meal":false,"budget":{"allowance":750,"confirmed_spent":0,"unconfirmed":0,"money_left":750,"days_left":10,"safe_today":75,"reserve_today":0,"meal_cap":75,"shortfall":false,"rest_of_week_planned":865,"rest_of_week_warning":true},"group":{"cap":75,"tightest":"your budget","members":[],"blind":false},"cooldown":{"active":false,"heavy_in_4_days":0},"recommendation":{"type":"outside","shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"1 Chapati","dish_id":"aryaas_chapati_d","landed_cost":17,"travel_mins":22,"travel_mode":"walk","score":93.2,"tight":false,"unverified":true,"reasons":["Rs.17/head (walk)","veg","light","Unverified availability \u00b7 no recent ping"]},"alternatives":[{"type":"outside","shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Chapati + Dal Curry","dish_id":"cus_chapati_dal","landed_cost":50,"travel_mins":3,"travel_mode":"walk","score":80.0,"tight":false,"unverified":true,"reasons":["Rs.50/head (walk)","veg","light","Unverified availability \u00b7 no recent ping"]}],"blocked":[{"shop_id":"mess","shop_name":"Hostel Mess","dish":"Chapati + Chicken Curry","why":"non-veg, but someone in the group is veg"},{"shop_id":"cusat_restaurant","shop_name":"CUSAT Restaurant","dish":"Egg Curry + Parotta","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Normal Chicken Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Full Meat Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Al Taza Special Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"al_taza","shop_name":"Al Taza","dish":"Plate Shawarma","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Butter Chicken","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Garlic Chicken","why":"non-veg, but someone in the group is veg"},{"shop_id":"kismath","shop_name":"Kismath Restaurant","dish":"Chicken Schezwan Fried Rice","why":"non-veg, but someone in the group is veg"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"Ghee Roast Dosa","why":"Rs.90/head over the Rs.75 cap"},{"shop_id":"sree_aryaas","shop_name":"Hotel Sree Aryaas (Pure Veg)","dish":"Paneer Butter Masala","why":"Rs.140/head over the Rs.75 cap"},{"shop_id":"biriyani_souq","shop_name":"Biriyani Souq","dish":null,"why":"closed for dinner"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Beef Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Mutton Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"pallath","shop_name":"Pallath Restaurant","dish":"Egg Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Alfaham Chicken (Normal)","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Chicken Biriyani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thaal","shop_name":"Thaal Kitchen","dish":"Ghee Rice","why":"Rs.140/head over the Rs.75 cap"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Thalappakatti Chicken Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Mutton Kola Biryani","why":"non-veg, but someone in the group is veg"},{"shop_id":"thalappakatti","shop_name":"Dindigul Thalappakatti","dish":"Veg Meals","why":"Rs.199/head over the Rs.75 cap"}],"muted":[],"trace":["Current meal by the clock: dinner.","No later out-meal to reserve for \u2014 dinner cap is safe today, Rs.75.","Rest-of-week warning: planned outs of Rs.865 exceed money left (Rs.750).","Group intersection: tightest cap is your budget at Rs.75/head.","Mess is serving but every dish is vetoed or in cooldown.","Top outside pick: Hotel Sree Aryaas (Pure Veg) \u2014 1 Chapati."],"moments":{"cooldown":false,"class_break":false,"group":false,"unverified":true,"skip":false,"budget_confidence":false},"explanation":"At Hotel Sree Aryaas (Pure Veg), 1 chapati is Rs.17 a head for walk-ins, and today's safe amount is Rs.75."},"week":{"allowance":750,"confirmed_spent":0,"unconfirmed":0,"days_left":10,"week_start":"2026-12-14","history":[],"pending_commits":[],"habits":{"monday":{"dinner_out":true,"dinner_typical":100,"lunch_out":false,"lunch_typical":0},"tuesday":{"dinner_out":false,"dinner_typical":0,"lunch_out":false,"lunch_typical":0},"wednesday":{"dinner_out":false,"dinner_typical":0,"lunch_out":false,"lunch_typical":0},"thursday":{"dinner_out":true,"dinner_typical":100,"lunch_out":false,"lunch_typical":0},"friday":{"dinner_out":true,"dinner_typical":155,"lunch_out":false,"lunch_typical":0},"saturday":{"dinner_out":true,"dinner_typical":155,"lunch_out":true,"lunch_typical":100},"sunday":{"dinner_out":false,"dinner_typical":0,"lunch_out":false,"lunch_typical":0}}}};
 
 var state = {
-  scenario: "live", data: null, week: null, current: null, alternatives: [],
+  at: null, data: null, week: null, current: null, alternatives: [],
   skippedList: [], exhausted: false, committed: null, source: "connecting", greeted: false,
   chatHistory: [], chatBusy: false, healthSeq: 0,
   page: "home", analysisLoaded: false,
   profile: null, profileBaseline: null, profileDirty: false, menuDirty: false,
   pfChatBusy: false,
   pendingEvents: {}, learnedLoaded: false, learnedSeq: 0, learnedBusy: false,
-  resetArmed: false, resetTimer: null
+  resetArmed: false, resetTimer: null,
+  squad: null, squadLoaded: false, squadSeq: 0, friendsBusy: false,
+  removeArmedId: null, removeTimer: null
 };
 
 function $(id){ return document.getElementById(id); }
@@ -691,12 +762,23 @@ function fetchJSON(url, ms){
 }
 
 /* ---------------- loading ---------------- */
-function loadScenario(name){
-  state.scenario = name;
+/* atISO is null for the live decision, or an ISO datetime chosen in the
+   calendar picker. The button label always shows which one is on screen,
+   so a chosen time never looks like live by mistake. */
+function atLabel(iso){
+  var t = new Date(iso);
+  if (isNaN(t)) return "Now";
+  return t.toLocaleDateString("en-IN", {weekday:"short", day:"numeric", month:"short"}) +
+    ", " + t.toLocaleTimeString("en-IN", {hour:"numeric", minute:"2-digit"});
+}
+function renderWhenButton(){
+  $("whenBtnLabel").textContent = state.at ? atLabel(state.at) : "Now";
+  $("whenBtn").classList.toggle("picked", !!state.at);
+}
+function loadDecision(atISO){
+  state.at = atISO || null;
+  renderWhenButton();
   resetSkipped(); state.committed = null;
-  document.querySelectorAll(".segments button").forEach(function(b){
-    b.setAttribute("aria-pressed", b.dataset.scenario === name ? "true" : "false");
-  });
   $("heroCard").classList.add("loading");
   $("heroDish").textContent = "Checking…";
   /* Clear any exhausted-state chrome while the fresh decision loads. */
@@ -705,14 +787,16 @@ function loadScenario(name){
   $("heroActions").classList.remove("hidden");
   $("priceCard").classList.remove("hidden");
   $("heroShop").classList.remove("hidden");
-  var url = API + "/api/today" + (name === "live" ? "" : "?scenario=" + name);
+  var url = API + "/api/today" +
+    (state.at ? "?at=" + encodeURIComponent(state.at) : "");
   fetchJSON(url).then(function(d){
     state.source = "live"; applyData(d);
   }).catch(function(){
-    state.source = "snapshot"; applyData(JSON.parse(JSON.stringify(FALLBACK[name])));
+    state.source = "snapshot"; applyData(JSON.parse(JSON.stringify(FALLBACK.live)));
   });
   fetchJSON(API + "/api/week").then(function(w){ state.week = w; renderLogs(); })
     .catch(function(){ if (!state.week){ state.week = FALLBACK.week; renderLogs(); } });
+  loadSquad();
   checkHealth();
 }
 function setStatus(live, text){
@@ -760,18 +844,13 @@ function applyData(d){
 }
 
 /* ---------------- rendering ---------------- */
-function scenarioLabel(){
-  if (state.scenario === "live") return "today";
-  var s = FALLBACK.scenarios[state.scenario];
-  return s ? s.label : cap(state.scenario);
-}
 function whenLabel(d){
   var t = new Date(d.at);
   var time = isNaN(t) ? "" : t.toLocaleTimeString("en-IN", {hour:"numeric", minute:"2-digit"});
   var day = isNaN(t) ? "" : t.toLocaleDateString("en-IN", {weekday:"short", day:"numeric", month:"short"});
   return (d.is_next_meal ? "Next meal · " : "") + cap(d.meal) + (day ? " · " + day + ", " + time : "");
 }
-function renderAll(){ renderHero(false); renderBudget(); renderAlts(); renderLogs(); }
+function renderAll(){ renderHero(false); renderBudget(); renderSquad(); renderAlts(); renderLogs(); }
 function renderHero(flash){
   var d = state.data, c = state.current;
   if (!d || !c) return;
@@ -783,8 +862,8 @@ function renderHero(flash){
   $("greetingSub").textContent = inr(d.budget.money_left) + " left for " +
     d.budget.days_left + (d.budget.days_left === 1 ? " day" : " days") +
     " · " + inr(d.budget.meal_cap) + " cap for this meal";
-  $("heroEyebrow").textContent = state.scenario === "live"
-    ? "Pick for this meal" : scenarioLabel() + " scenario";
+  $("heroEyebrow").textContent = state.at
+    ? "Showing " + atLabel(state.at) + " — not live" : "Pick for this meal";
   $("heroWhen").textContent = whenLabel(d);
   if (state.exhausted){
     /* Skipped everything that fits: list the skipped options in the card
@@ -890,16 +969,161 @@ function renderBudget(){
   w.textContent = warns.join(" ");
   w.classList.toggle("hidden", warns.length === 0);
 }
+/* ---------------- squad / friends ---------------- */
+/* Only real friends added by email (GET /api/squad) ever render here —
+   there are no seeded or demo members. Until the first load succeeds the
+   strip stays hidden rather than claiming the user eats solo. */
+function isTightest(m){
+  var g = state.data && state.data.group;
+  return !!(g && g.tightest === m.name && Number(g.cap) === Number(m.cap));
+}
+function renderSquad(){
+  var strip = $("squadStrip");
+  if (!state.squadLoaded){
+    strip.classList.add("hidden");
+    strip.innerHTML = "";
+    return;
+  }
+  strip.classList.remove("hidden");
+  if (!state.squad.length){
+    strip.innerHTML = "<span class=\"squad-solo\">Eating solo — add friends in Profile to plan as a group.</span>";
+    return;
+  }
+  strip.innerHTML = "<span class=\"squad-label\">Eating with</span>" +
+    state.squad.map(function(m){
+      var tight = isTightest(m);
+      return "<span class=\"squad-chip" + (tight ? " tightest" : "") + "\">" +
+        esc(m.name) + " · " + inr(m.cap) + "/head" +
+        (tight ? " · tightest cap" : "") + "</span>";
+    }).join("");
+}
+function loadSquad(){
+  var seq = ++state.squadSeq;
+  fetchJSON(API + "/api/squad").then(function(list){
+    if (seq !== state.squadSeq) return;
+    state.squad = Array.isArray(list) ? list : [];
+    state.squadLoaded = true;
+    renderSquad();
+    renderFriends();
+    renderLogs();
+  }).catch(function(){
+    if (seq !== state.squadSeq) return;
+    if (state.squadLoaded) return; /* keep the last good list */
+    $("friendsList").innerHTML =
+      "<p class=\"friends-empty\">Couldn&rsquo;t load your friends — the MessMind backend didn&rsquo;t answer.</p>" +
+      "<button class=\"retry-btn\" type=\"button\" id=\"friendsRetry\">Try again</button>";
+  });
+}
+function renderFriends(){
+  disarmRemove();
+  var box = $("friendsList");
+  if (!state.squadLoaded) return;
+  if (!state.squad.length){
+    box.innerHTML = "<p class=\"friends-empty\">No friends added yet. Add one by the email they " +
+      "registered with — their live budget cap then counts in group picks.</p>";
+    return;
+  }
+  box.innerHTML = "<div class=\"friend-rows\">" + state.squad.map(function(m){
+    var sub = [];
+    if (m.email) sub.push(esc(m.email));
+    if (m.source && m.source !== "live" && m.set_days_ago != null){
+      sub.push("cap set " + esc(m.set_days_ago) +
+        (Number(m.set_days_ago) === 1 ? " day ago" : " days ago"));
+    }
+    return "<div class=\"friend-row\"><div class=\"grow\"><div class=\"t\">" + esc(m.name) + "</div>" +
+      (sub.length ? "<div class=\"s\">" + sub.join(" · ") + "</div>" : "") + "</div>" +
+      (m.veg ? "<span class=\"tagchip mint\">veg</span>" : "") +
+      (m.no_deep_fried ? "<span class=\"tagchip mint\">no deep-fried</span>" : "") +
+      "<span class=\"cap\">" + inr(m.cap) + "<small>per head</small></span>" +
+      "<button class=\"btn-remove\" type=\"button\" data-remove=\"" + esc(m.id) +
+      "\" aria-label=\"Remove " + esc(m.name) + "\">Remove</button></div>";
+  }).join("") + "</div>";
+}
+function setFriendsMsg(text, isErr){
+  var el = $("friendsMsg");
+  el.innerHTML = text;
+  el.classList.toggle("err", !!isErr);
+}
+function setFriendsBusy(busy){
+  state.friendsBusy = busy;
+  $("friendEmail").disabled = busy;
+  $("friendAddBtn").disabled = busy;
+  $("friendsList").querySelectorAll("[data-remove]").forEach(function(b){
+    b.disabled = busy;
+  });
+}
+function addFriend(){
+  if (state.friendsBusy) return;
+  var email = $("friendEmail").value.trim();
+  if (!email){
+    setFriendsMsg("Type your friend&rsquo;s registered email first.", true);
+    $("friendEmail").focus();
+    return;
+  }
+  disarmRemove();
+  setFriendsBusy(true);
+  setFriendsMsg("Adding…", false);
+  apiSend("POST", "/api/squad/friend", {email: email}).then(function(m){
+    setFriendsBusy(false);
+    $("friendEmail").value = "";
+    setFriendsMsg("Added " + esc(m && m.name ? m.name : email) +
+      (m && m.cap != null ? " — their " + inr(m.cap) + "/head cap now counts in group picks." : "."), false);
+    loadSquad();
+    loadDecision(state.at);
+  }).catch(function(err){
+    setFriendsBusy(false);
+    setFriendsMsg(err && err.detail ? esc(err.detail)
+      : "Couldn&rsquo;t add that friend — the backend didn&rsquo;t answer. Try again.", true);
+  });
+}
+function disarmRemove(){
+  state.removeArmedId = null;
+  if (state.removeTimer){ clearTimeout(state.removeTimer); state.removeTimer = null; }
+  var b = $("friendsList").querySelector(".btn-remove.confirming");
+  if (b){ b.textContent = "Remove"; b.classList.remove("confirming"); }
+}
+function removeFriend(id, btn){
+  if (state.friendsBusy) return;
+  /* Same tap-again confirm as reset learning. */
+  if (state.removeArmedId !== id){
+    disarmRemove();
+    state.removeArmedId = id;
+    btn.textContent = "Tap again to remove";
+    btn.classList.add("confirming");
+    state.removeTimer = setTimeout(disarmRemove, 5000);
+    return;
+  }
+  var member = (state.squad || []).filter(function(m){
+    return String(m.id) === String(id);
+  })[0];
+  disarmRemove();
+  setFriendsBusy(true);
+  setFriendsMsg("Removing…", false);
+  apiSend("DELETE", "/api/squad/" + encodeURIComponent(id)).then(function(){
+    setFriendsBusy(false);
+    setFriendsMsg("Removed " + esc(member ? member.name : "that friend") +
+      " — group picks no longer count their cap.", false);
+    loadSquad();
+    loadDecision(state.at);
+  }).catch(function(err){
+    setFriendsBusy(false);
+    setFriendsMsg(err && err.detail ? esc(err.detail)
+      : "Couldn&rsquo;t remove that friend — the backend didn&rsquo;t answer. Try again.", true);
+  });
+}
 function renderAlts(){
   var box = $("altsList");
+  $("altsLede").textContent = (state.squadLoaded && state.squad.length)
+    ? "These also clear the budget cap, your friends\u2019 caps, and the heavy-meal cooldown."
+    : "These also clear the budget cap and the heavy-meal cooldown.";
   if (!state.alternatives.length){
     var blocked = cheapestBlocked();
     box.innerHTML = "<div class=\"empty\"><b>No other option fits right now.</b> " +
       (blocked ? "The closest outside option, " + esc(blocked.dish) + " at " + esc(blocked.shop_name) +
         ", is out because " + esc(clean(blocked.why)) + ". " : "") +
       (state.exhausted
-        ? "Everything that clears your budget, group, and cooldown rules is in the card above — pick from the ones you skipped there. The full blocked list is in the logs below."
-        : "The pick above is the only one that clears your budget, group, and cooldown rules. The full blocked list is in the logs below.") + "</div>";
+        ? "Everything that clears your budget and cooldown rules is in the card above — pick from the ones you skipped there. The full blocked list is in the logs below."
+        : "The pick above is the only one that clears your budget and cooldown rules. The full blocked list is in the logs below.") + "</div>";
     return;
   }
   box.innerHTML = state.alternatives.map(function(a, i){
@@ -942,10 +1166,17 @@ function renderLogs(){
   if (!d) return;
   var html = "<h4>Why this pick</h4><ol>" +
     (d.trace || []).map(function(t){ return "<li>" + esc(clean(t)) + "</li>"; }).join("") + "</ol>";
-  if (d.group && d.group.members && d.group.members.length){
-    html += "<h4>Group caps</h4><ul>" + d.group.members.map(function(m){
-      return "<li><b>" + esc(m.name) + "</b> — cap " + inr(m.cap) + " (" + esc(m.source) + ")</li>";
-    }).join("") + "<li>Tightest: <b>" + esc(d.group.tightest) + "</b> at " + inr(d.group.cap) + " a head</li></ul>";
+  if (state.squadLoaded && state.squad.length){
+    html += "<h4>Group caps</h4><ul>" + state.squad.map(function(m){
+      return "<li><b>" + esc(m.name) + "</b> — cap " + inr(m.cap) +
+        (m.source ? " (" + esc(m.source) + ")" : "") + "</li>";
+    }).join("") + (d.group
+      ? "<li>Tightest: <b>" + esc(d.group.tightest) + "</b> at " + inr(d.group.cap) + " a head</li>"
+      : "") + "</ul>";
+  } else if (state.squadLoaded){
+    html += "<h4>Group caps</h4><ul><li>Eating solo — your cap only" +
+      (d.group ? " (" + inr(d.group.cap) + " a head)" : "") +
+      ". Add friends in Profile to plan as a group.</li></ul>";
   }
   html += "<h4>Blocked options (" + (d.blocked || []).length + ")</h4><ul>" +
     (d.blocked || []).map(function(b){
@@ -1028,7 +1259,7 @@ function handleChat(raw){
   if (!msg || state.chatBusy) return;
   addMsg(msg, "me");
   var body = {message: msg, history: state.chatHistory.slice(-6)};
-  if (state.scenario !== "live") body.scenario = state.scenario;
+  if (state.at) body.at = state.at;
   var hadFocus = document.activeElement === $("chatInput");
   setChatBusy(true);
   var typing = showTyping();
@@ -1146,7 +1377,7 @@ function showPage(name, skipLoad){
   if (name === "analysis") loadAnalysis();
   /* The learned section lives outside the editable form, so refresh it on
      every Profile open even when there are unsaved edits to protect. */
-  if (name === "profile") loadLearned();
+  if (name === "profile"){ loadLearned(); loadSquad(); }
   /* Refresh Profile on open, unless there are unsaved edits to protect. */
   if (name === "profile" && !state.profileDirty && !state.menuDirty) loadProfile();
 }
@@ -1164,11 +1395,22 @@ function apiSend(method, path, body){
     }
     if (ctl) opts.signal = ctl.signal;
     fetch(API + path, opts).then(function(r){
-      if (!r.ok){ var e = new Error("http " + r.status); e.status = r.status; throw e; }
-      return r.text();
-    }).then(function(txt){
+      return r.text().then(function(txt){
+        var data = {};
+        try { data = txt ? JSON.parse(txt) : {}; } catch (e) { data = {}; }
+        if (!r.ok){
+          var err = new Error("http " + r.status);
+          err.status = r.status;
+          if (data && typeof data.detail === "string" && data.detail.trim()){
+            err.detail = data.detail.trim();
+          }
+          throw err;
+        }
+        return data;
+      });
+    }).then(function(data){
       clearTimeout(t);
-      try { resolve(txt ? JSON.parse(txt) : {}); } catch (e) { resolve({}); }
+      resolve(data);
     }, function(err){ clearTimeout(t); reject(err); });
   });
 }
@@ -1451,7 +1693,7 @@ function saveProfile(){
       state.profileDirty = false;
     }
     setSaveMsg("pfMsg", "Saved ✓ Home now picks with the new settings.", false);
-    loadScenario(state.scenario);
+    loadDecision(state.at);
   }).catch(function(){
     setSaveMsg("pfMsg", "Couldn&rsquo;t save — the backend didn&rsquo;t answer. Your edits are still here; try again.", true);
   }).then(function(){
@@ -1478,7 +1720,7 @@ function saveMenu(){
     var note = $("menuNote");
     if (note) note.remove();
     setSaveMsg("menuMsg", "Menu saved ✓ Picks now use your real mess menu.", false);
-    loadScenario(state.scenario);
+    loadDecision(state.at);
   }).catch(function(){
     setSaveMsg("menuMsg", "Couldn&rsquo;t save the menu — the backend didn&rsquo;t answer. Your edits are still here; try again.", true);
   }).then(function(){
@@ -1497,7 +1739,7 @@ function handleProfileChat(raw){
   if (!msg || state.pfChatBusy) return;
   addMsg(msg, "me", "pfChatLog");
   var body = {message: msg, history: state.chatHistory.slice(-6)};
-  if (state.scenario !== "live") body.scenario = state.scenario;
+  if (state.at) body.at = state.at;
   var hadFocus = document.activeElement === $("pfChatInput");
   setPfChatBusy(true);
   var typing = showTyping("pfChatLog");
@@ -1522,7 +1764,7 @@ function handleProfileChat(raw){
         applyDecision(res.decision);
         renderHero(true);
       } else {
-        loadScenario(state.scenario);
+        loadDecision(state.at);
       }
       /* Reload the form + menu so whatever changed is visible right here. */
       state.profileDirty = false; state.menuDirty = false;
@@ -1620,7 +1862,7 @@ function seedLearned(){
   apiSend("POST", "/api/profile/learned/demo-seed", {}).then(function(){
     setLearnedBusy(false);
     loadLearned();
-    loadScenario(state.scenario);
+    loadDecision(state.at);
   }).catch(function(){
     setLearnedBusy(false);
     setSaveMsg("learnedMsg",
@@ -1652,7 +1894,7 @@ function resetLearned(){
   apiSend("DELETE", "/api/profile/learned").then(function(){
     setLearnedBusy(false);
     loadLearned();
-    loadScenario(state.scenario);
+    loadDecision(state.at);
   }).catch(function(){
     setLearnedBusy(false);
     setSaveMsg("learnedMsg",
@@ -1665,7 +1907,7 @@ $("demoBtn").addEventListener("click", function(){
   $("loginView").classList.add("hidden");
   $("appView").classList.remove("hidden");
   showPage("home", true);
-  loadScenario("live");
+  loadDecision(null);
 });
 $("loginForm").addEventListener("submit", function(e){
   e.preventDefault();
@@ -1717,14 +1959,66 @@ $("pfChatForm").addEventListener("submit", function(e){
 $("pfChipRow").querySelectorAll("button").forEach(function(b){
   b.addEventListener("click", function(){ handleProfileChat(b.textContent); });
 });
-document.querySelectorAll(".segments button").forEach(function(b){
-  b.addEventListener("click", function(){
-    if (b.dataset.scenario !== state.scenario){
-      loadScenario(b.dataset.scenario);
-      aiSay(state.scenario === "live" ? "Back to today\u2019s meal — checking again."
-        : "Switched to the " + scenarioLabel() + " scenario — checking again.");
-    }
-  });
+/* ---------------- day/time picker ---------------- */
+function pad2(n){ return (n < 10 ? "0" : "") + n; }
+function closeWhenPanel(){
+  $("whenPanel").classList.add("hidden");
+  $("whenBtn").setAttribute("aria-expanded", "false");
+}
+$("whenBtn").addEventListener("click", function(){
+  var panel = $("whenPanel");
+  var opening = panel.classList.contains("hidden");
+  if (opening){
+    var base = state.at ? new Date(state.at) : new Date();
+    if (isNaN(base)) base = new Date();
+    $("whenDate").value = base.getFullYear() + "-" + pad2(base.getMonth() + 1) +
+      "-" + pad2(base.getDate());
+    $("whenTime").value = pad2(base.getHours()) + ":" + pad2(base.getMinutes());
+    panel.classList.remove("hidden");
+    $("whenBtn").setAttribute("aria-expanded", "true");
+    $("whenDate").focus();
+  } else {
+    closeWhenPanel();
+  }
+});
+$("whenShowBtn").addEventListener("click", function(){
+  var date = $("whenDate").value, time = $("whenTime").value;
+  if (!date || !time){
+    if (!date) $("whenDate").focus(); else $("whenTime").focus();
+    return;
+  }
+  var picked = new Date(date + "T" + time);
+  if (isNaN(picked)) return;
+  closeWhenPanel();
+  loadDecision(picked.toISOString());
+  aiSay("Showing the pick for " + atLabel(state.at) + " — checking again.");
+});
+$("whenNowBtn").addEventListener("click", function(){
+  closeWhenPanel();
+  if (!state.at) return;
+  loadDecision(null);
+  aiSay("Back to now — checking again.");
+});
+document.addEventListener("click", function(e){
+  if ($("whenPanel").classList.contains("hidden")) return;
+  if (e.target.closest && e.target.closest(".appbar")) return;
+  closeWhenPanel();
+});
+document.addEventListener("keydown", function(e){
+  if (e.key === "Escape" && !$("whenPanel").classList.contains("hidden")){
+    closeWhenPanel();
+    $("whenBtn").focus();
+  }
+});
+/* ---------------- friends wiring ---------------- */
+$("friendForm").addEventListener("submit", function(e){
+  e.preventDefault();
+  addFriend();
+});
+$("friendsList").addEventListener("click", function(e){
+  if (e.target.id === "friendsRetry"){ loadSquad(); return; }
+  var btn = e.target.closest ? e.target.closest("[data-remove]") : null;
+  if (btn) removeFriend(btn.dataset.remove, btn);
 });
 $("skipBtn").addEventListener("click", function(){ if (state.data) skipCurrent(); });
 $("commitBtn").addEventListener("click", function(){

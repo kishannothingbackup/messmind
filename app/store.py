@@ -99,6 +99,10 @@ class SquadMember(Base):
     set_days_ago = Column(Integer, default=0)
     veg = Column(Boolean, default=False)
     no_deep_fried = Column(Boolean, default=False)
+    # Set when this member is a real registered user added by email.
+    # Linked members' cap/veg flags are read live from that user's
+    # week/profile; the stored cap/veg above are only a fallback.
+    friend_user_id = Column(String, nullable=True)
 
 
 class BlindSession(Base):
@@ -217,15 +221,20 @@ def _ensure_auth_columns(engine):
     Inspector-based, so it works on Postgres and SQLite alike; the
     try/except covers two serverless invocations racing the same ALTER."""
     from sqlalchemy import inspect
-    cols = {c["name"] for c in inspect(engine).get_columns("users")}
-    for name, col_type in (("email", "VARCHAR"), ("password_hash", "VARCHAR"),
-                           ("mess_menu", "TEXT")):
-        if name in cols:
+    # (table, column, type) — tables that predate a column gain it here.
+    additions = (("users", "email", "VARCHAR"),
+                 ("users", "password_hash", "VARCHAR"),
+                 ("users", "mess_menu", "TEXT"),
+                 ("squad_members", "friend_user_id", "VARCHAR"))
+    existing = {table: {c["name"] for c in inspect(engine).get_columns(table)}
+                for table in {t for t, _, _ in additions}}
+    for table, name, col_type in additions:
+        if name in existing[table]:
             continue
         try:
             with engine.begin() as conn:
                 conn.execute(text(
-                    f"ALTER TABLE users ADD COLUMN {name} {col_type}"))
+                    f"ALTER TABLE {table} ADD COLUMN {name} {col_type}"))
         except Exception as exc:  # noqa: BLE001 - duplicate-column race only
             if "already exists" not in str(exc) and "duplicate column" not in str(exc):
                 raise
@@ -285,13 +294,10 @@ def revoke_token(db, raw: str) -> None:
 def get_or_create_user(db, user_id: str = "demo") -> User:
     user = db.query(User).filter_by(id=user_id).first()
     if not user:
+        # No seeded squad: friends are real people the user adds by
+        # registered email (scenario squads live in seed_data only).
         user = User(id=user_id)
         db.add(user)
-        db.commit()
-        for m in seed_data.DEFAULT_SQUAD:
-            db.add(SquadMember(user_id=user_id, name=m["name"], cap=m["cap"],
-                               source=m["source"], set_days_ago=m["set_days_ago"],
-                               veg=m["veg"], no_deep_fried=m["no_deep_fried"]))
         db.commit()
     return user
 
@@ -392,6 +398,52 @@ def week_numbers(db, user: User, now: datetime):
             "days_left": days_left, "week_start": user.week_start}
 
 
+# ---------------------------------------------------------------- squad
+def live_cap_for(db, friend: User, now: datetime) -> int:
+    """A linked friend's cap for the current meal, from their own week
+    with the engine's exact maths (safe today minus later-meal
+    reserve, using their habits incl. learned dinner-out). Floor 0."""
+    from .engine import meal_cap_numbers, resolve_meal
+    wn = week_numbers(db, friend, now)
+    money_left = (friend.weekly_allowance - wn["confirmed_spent"]
+                  - wn["unconfirmed"])
+    meal, _ = resolve_meal(now)
+    try:
+        habits = _habits_with_learned(learned_patterns(db, friend, now))
+    except Exception:  # noqa: BLE001 - seed habits are a fine fallback
+        habits = seed_data.WEEKDAY_HABITS
+    return meal_cap_numbers(money_left, wn["days_left"], now, meal,
+                            habits)["meal_cap"]
+
+
+def squad_member_dict(db, member: SquadMember, now: datetime) -> dict:
+    """API/snapshot shape for one member. Linked members read cap and
+    veg flags live from the friend; if the friend account is gone,
+    fall back to the stored values and report linked=False."""
+    friend = (db.query(User).filter_by(id=member.friend_user_id).first()
+              if member.friend_user_id else None)
+    if friend:
+        return {"id": member.id, "name": member.name,
+                "email": friend.email,
+                "cap": live_cap_for(db, friend, now),
+                "source": "live", "set_days_ago": 0,
+                "veg": bool(friend.veg),
+                "no_deep_fried": bool(friend.no_deep_fried),
+                "linked": True}
+    return {"id": member.id, "name": member.name, "email": None,
+            "cap": member.cap, "source": member.source,
+            "set_days_ago": member.set_days_ago,
+            "veg": bool(member.veg),
+            "no_deep_fried": bool(member.no_deep_fried),
+            "linked": False}
+
+
+def squad_dicts(db, user_id: str, now: datetime) -> list[dict]:
+    return [squad_member_dict(db, m, now)
+            for m in db.query(SquadMember).filter_by(user_id=user_id)
+            .order_by(SquadMember.id).all()]
+
+
 def recent_history(db, user: User, now: datetime, days: int = 7):
     cutoff = (now - timedelta(days=days)).date()
     events = db.query(MealEvent).filter_by(user_id=user.id).all()
@@ -473,10 +525,9 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
                  "unconfirmed": wn["unconfirmed"], "days_left": wn["days_left"]},
         "history": recent_history(db, user, now),
         "mess": {"available": bool(mess_dishes), "dishes": mess_dishes},
-        "squad": [{"name": m.name, "cap": m.cap, "source": m.source,
-                   "set_days_ago": m.set_days_ago, "veg": bool(m.veg),
-                   "no_deep_fried": bool(m.no_deep_fried)}
-                  for m in db.query(SquadMember).filter_by(user_id=user.id).all()],
+        # Linked friends contribute their live cap + current flags;
+        # empty squad -> engine caps at the user's own meal cap.
+        "squad": squad_dicts(db, user.id, now),
         "blind": ({"active": True, "anon_min_cap": blind.anon_min_cap,
                    "anon_veg": bool(blind.anon_veg),
                    "anon_no_deep_fried": bool(blind.anon_no_deep_fried)}
@@ -647,8 +698,4 @@ def reset_user(db, user: User):
     user.weekly_allowance = 750
     user.week_start = date.today().isoformat()
     db.commit()
-    for m in seed_data.DEFAULT_SQUAD:
-        db.add(SquadMember(user_id=user.id, name=m["name"], cap=m["cap"],
-                           source=m["source"], set_days_ago=m["set_days_ago"],
-                           veg=m["veg"], no_deep_fried=m["no_deep_fried"]))
-    db.commit()
+    # Squad stays empty after reset — no default friends to re-seed.

@@ -144,6 +144,26 @@ def _dish_blocked_by_vetoes(dish: dict, user: dict, squad: list, blind: dict | N
     return None
 
 
+def meal_cap_numbers(money_left: int, days_left: int, now: datetime,
+                     meal: str, habits: dict) -> dict:
+    """Rules 3+4 maths, shared by decide() and by the store when it
+    computes a linked friend's live cap — one formula, two callers.
+    Returns safe_today, reserve, reserve_lines and the floored cap."""
+    days_left = max(1, int(days_left))
+    safe_today = max(0, int(money_left) // days_left)
+    habit = (habits or {}).get(_weekday_name(now)) or {}
+    reserve = 0
+    reserve_lines = []
+    for lm in [m for m in _meals_left_today(now, meal) if m != meal]:
+        if habit.get(f"{lm}_out"):
+            typical = int(habit.get(f"{lm}_typical", 0))
+            reserve += typical
+            reserve_lines.append(f"{lm} (~Rs.{typical})")
+    return {"safe_today": safe_today, "reserve": reserve,
+            "reserve_lines": reserve_lines,
+            "meal_cap": max(0, safe_today - reserve)}
+
+
 LEARNED_CAP = 15.0          # total learned adjustment per option, +/- 
 LEARNED_NOTE_MIN = 4.0      # contribution needed to surface a note
 
@@ -245,19 +265,11 @@ def decide(snapshot: dict) -> dict:
     unconfirmed = int(week.get("unconfirmed", 0))
     days_left = max(1, int(week.get("days_left", 1)))
     money_left = allowance - confirmed - unconfirmed
-    safe_today = max(0, money_left // days_left)
-
-    weekday = _weekday_name(now)
-    habit = habits.get(weekday) or {}
-    later_meals = [m for m in _meals_left_today(now, meal) if m != meal]
-    reserve = 0
-    reserve_lines = []
-    for lm in later_meals:
-        if habit.get(f"{lm}_out"):
-            typical = int(habit.get(f"{lm}_typical", 0))
-            reserve += typical
-            reserve_lines.append(f"{lm} (~Rs.{typical})")
-    meal_cap = max(0, safe_today - reserve)
+    cap_numbers = meal_cap_numbers(money_left, days_left, now, meal, habits)
+    safe_today = cap_numbers["safe_today"]
+    reserve = cap_numbers["reserve"]
+    reserve_lines = cap_numbers["reserve_lines"]
+    meal_cap = cap_numbers["meal_cap"]
     shortfall = reserve > safe_today
     if shortfall:
         trace.append(
