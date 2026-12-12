@@ -194,6 +194,22 @@ def now_ist() -> datetime:
     return datetime.now(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
 
 
+def parse_at(value: str) -> datetime:
+    """Parse a user-supplied `at` datetime into naive IST.
+
+    The calendar picker sends UTC ISO ("2026-12-13T09:20:00Z" for
+    2:50 pm IST); keeping that wall time made 2:50 pm resolve to
+    breakfast. Tz-aware input is converted to Asia/Kolkata and the
+    tzinfo dropped (the rest of the codebase is naive IST); naive
+    input is assumed to already be IST. Python 3.11+ fromisoformat
+    accepts the trailing "Z"."""
+    from zoneinfo import ZoneInfo
+    dt = datetime.fromisoformat(value)
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+    return dt
+
+
 def get_engine():
     url = _database_url()
     kwargs: dict = {}
@@ -391,8 +407,19 @@ def custom_mess_dish(user: User, weekday: int, meal: str) -> str | None:
 
 
 def _week_bounds(user: User, now: datetime):
-    start = date.fromisoformat(user.week_start)
-    days_left = max(1, 7 - (now.date() - start).days)
+    """(effective week start, days_left) for the week containing `now`.
+
+    The stored week_start is an anchor, not necessarily the current
+    week: the column default is a fixed Monday, and the calendar
+    picker can ask about past/future days. Align 7-day cycles to the
+    anchor so `now` always lands inside its week — picking a day
+    next week shows that fresh week, picking before the anchor shows
+    the prior cycle — and clamp days_left to 1..7 (a future anchor
+    once produced "₹1000 for 8 days")."""
+    anchor = date.fromisoformat(user.week_start)
+    offset = (now.date() - anchor).days
+    start = anchor + timedelta(days=7 * (offset // 7))
+    days_left = min(7, max(1, 7 - (now.date() - start).days))
     return start, days_left
 
 
@@ -400,6 +427,9 @@ def week_numbers(db, user: User, now: datetime):
     """Confirmed / unconfirmed spend this week, from meal events."""
     start, days_left = _week_bounds(user, now)
     events = db.query(MealEvent).filter_by(user_id=user.id).all()
+    # Spend from the effective cycle start onward: a future-week pick
+    # starts fresh (earlier cycles excluded), while future-dated
+    # commits (seeded demo state) still count, as before.
     confirmed = sum(e.cost for e in events
                     if e.status == "confirmed" and
                     datetime.fromisoformat(e.ts).date() >= start)
@@ -407,7 +437,7 @@ def week_numbers(db, user: User, now: datetime):
                       if e.status == "committed" and
                       datetime.fromisoformat(e.ts).date() >= start)
     return {"confirmed_spent": confirmed, "unconfirmed": unconfirmed,
-            "days_left": days_left, "week_start": user.week_start}
+            "days_left": days_left, "week_start": start.isoformat()}
 
 
 # ---------------------------------------------------------------- squad
@@ -476,7 +506,7 @@ def build_snapshot(db, user: User, now: datetime, scenario: dict | None = None) 
     """
     if scenario:
         week_start = date.fromisoformat(scenario["week_start"])
-        days_left = max(1, 7 - (now.date() - week_start).days)
+        days_left = min(7, max(1, 7 - (now.date() - week_start).days))
         mess_dishes = seed_data.MESS_TIMETABLE.get(now.weekday(), {}).get(
             _meal_for(now), [])
         return {

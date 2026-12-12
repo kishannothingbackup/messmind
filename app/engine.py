@@ -61,9 +61,15 @@ DEFAULT_EATING_MINS = 15
 def _parse_dt(value):
     if value is None:
         return None
-    if isinstance(value, datetime):
-        return value
-    return datetime.fromisoformat(value)
+    dt = value if isinstance(value, datetime) else datetime.fromisoformat(value)
+    if dt.tzinfo is not None:
+        # Defence in depth: snapshot clocks are naive IST, but if a
+        # tz-aware value ever slips through, convert rather than
+        # reading its wall time as IST (2:50 pm IST sent as UTC
+        # 09:20Z once resolved to breakfast).
+        from zoneinfo import ZoneInfo
+        dt = dt.astimezone(ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
+    return dt
 
 
 def _mins_of_day(now: datetime) -> int:

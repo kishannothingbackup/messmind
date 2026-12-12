@@ -157,7 +157,9 @@ def get_current_user(db: Session = Depends(get_db),
 
 
 def _now(at: str | None) -> datetime:
-    return datetime.fromisoformat(at) if at else store.now_ist()
+    # store.parse_at converts tz-aware input (the calendar picker
+    # sends UTC "Z") to naive IST; naive input is assumed IST.
+    return store.parse_at(at) if at else store.now_ist()
 
 
 def _find_dish(shop_id: str, dish_id: str, meal: str):
