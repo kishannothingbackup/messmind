@@ -465,6 +465,36 @@ function shortExplain(text){
   }
   return s;
 }
+/* Explanation for a promoted alternative, composed from that option's own
+   data so the hero line always describes the dish actually shown. */
+function altExplain(c, mealCap){
+  var tags = [];
+  (c.reasons || []).forEach(function(r){
+    var s = String(r).trim().toLowerCase();
+    if ((s === "veg" || s === "light") && tags.indexOf(s) === -1) tags.push(s);
+  });
+  var travel = "";
+  if (c.travel_mins != null && c.travel_mins !== ""){
+    travel = c.travel_mins + " min" + (c.travel_mode === "auto" ? " by auto" :
+      c.travel_mode ? " " + c.travel_mode : " away");
+  }
+  var tail = [travel, tags.join(" and ")].filter(Boolean).join(", ");
+  var head;
+  if (c.type === "mess"){
+    head = "Already paid for, " + inr(c.landed_cost) + " extra";
+  } else if (mealCap == null || isNaN(Number(mealCap))){
+    head = inr(c.landed_cost) + " a head";
+  } else if (c.landed_cost < mealCap){
+    head = inr(c.landed_cost) + " a head, " + inr(mealCap - c.landed_cost) +
+      " under the " + inr(mealCap) + " cap";
+  } else if (c.landed_cost > mealCap){
+    head = inr(c.landed_cost) + " a head, " + inr(c.landed_cost - mealCap) +
+      " over the " + inr(mealCap) + " cap";
+  } else {
+    head = inr(c.landed_cost) + " a head, right at the " + inr(mealCap) + " cap";
+  }
+  return head + (tail ? " \u2014 " + tail : "") + ".";
+}
 
 function fetchJSON(url, ms){
   return new Promise(function(resolve, reject){
@@ -560,7 +590,12 @@ function renderHero(flash){
   $("heroWhen").textContent = whenLabel(d);
   $("heroDish").textContent = c.dish || c.shop_name;
   $("heroShop").textContent = c.shop_name + (c.type === "mess" ? " — already paid for" : "");
-  var explain = shortExplain(d.explanation || "");
+  /* d.explanation describes the backend's pick only; once the user promotes
+     an alternative (skip / "Make this the pick"), compose a line for that
+     dish instead so the card never describes a different meal. */
+  var explain = (d.recommendation && keyOf(c) === keyOf(d.recommendation))
+    ? shortExplain(d.explanation || "")
+    : altExplain(c, d.budget ? d.budget.meal_cap : null);
   $("heroExplain").textContent = explain;
   $("heroExplain").classList.toggle("hidden", !explain);
   var chips = heroChips(c.reasons);
