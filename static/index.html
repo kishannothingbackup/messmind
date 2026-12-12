@@ -160,10 +160,11 @@
 
   /* ---------- App ---------- */
   .appbar{position:sticky;top:10px;z-index:20;padding:0 16px}
-  .appbar-in{max-width:1180px;margin:0 auto;padding:8px 10px 8px 18px;display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  .appbar-in{max-width:1180px;margin:0 auto;padding:8px 10px 8px 18px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
     background:var(--surface);border:1px solid var(--line);border-radius:24px;box-shadow:var(--soft)}
-  .appbar .spacer{flex:1}
-  .when-btn{display:inline-flex;align-items:center;gap:8px;border:2px solid var(--line);
+  /* Calendar sits at the right end of the bar; margin-left keeps it there
+     even if a long picked-date label wraps it onto its own line. */
+  .when-btn{margin-left:auto;display:inline-flex;align-items:center;gap:8px;border:2px solid var(--line);
     background:var(--surface2);color:var(--ink);border-radius:16px;padding:0 16px;
     font-weight:800;font-size:.9rem;min-height:44px}
   .when-btn svg{width:19px;height:19px;flex:none}
@@ -341,6 +342,9 @@
   .chips button:nth-child(2){background:var(--tint4)}
   .chips button:nth-child(3){background:var(--tint3)}
   .chips button:nth-child(4){background:var(--tint2)}
+  /* Home chips keep their colours after the second chip was removed. */
+  #chipRow button:nth-child(2){background:var(--tint3)}
+  #chipRow button:nth-child(3){background:var(--tint2)}
   .chips button:hover{filter:brightness(1.04)}
   .chips button:active{transform:scale(.975)}
   .chat-form{display:flex;gap:10px;padding:16px 24px 0}
@@ -532,7 +536,7 @@
 
   /* ---------- Phones ---------- */
   @media (max-width:640px){
-    /* Top bar: logo, calendar and a plain-text Sign out on one line. */
+    /* Top bar: logo left, calendar at the right end, on one line. */
     .appbar{top:8px;padding:0 16px}
     .appbar-in{padding:8px 10px 8px 12px;gap:6px;border-radius:20px}
     .appbar .wordmark{font-size:1.02rem;gap:.4rem;white-space:nowrap}
@@ -700,7 +704,6 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M3.5 10h17"/><path d="M8 3v4"/><path d="M16 3v4"/></svg>
         <span id="whenBtnLabel">Now</span>
       </button>
-      <div class="spacer"></div>
     </div>
     <div class="when-panel hidden" id="whenPanel">
       <div class="when-field">
@@ -760,7 +763,6 @@
       </form>
       <div class="chips" id="chipRow">
         <button type="button">I&rsquo;m planning a movie later, can you show a cheaper option?</button>
-        <button type="button">I don&rsquo;t feel like eating that now</button>
         <button type="button">Why this one?</button>
         <button type="button">How&rsquo;s my budget looking?</button>
       </div>
