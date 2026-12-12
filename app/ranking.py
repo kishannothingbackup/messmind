@@ -202,6 +202,97 @@ def validate_ranking(raw, allowed_ids: set) -> dict | None:
 
 
 # ---------------------------------------------------------------- presentation
+MAX_REASONS = 3
+MAX_HERO_LEARNED_NOTES = 1
+
+
+def normalize_learned_note(note: str) -> str:
+    """One canonical 'Learned:' prefix, however the note arrived.
+
+    The API owns the prefix; the frontend renders notes verbatim and
+    must not add its own (that produced 'Learned: Learned: ...')."""
+    text = (note or "").strip()
+    while text.lower().startswith("learned:"):
+        text = text[len("learned:"):].strip()
+    return f"Learned: {text}" if text else ""
+
+
+def hero_learned_notes(learned_parts, min_points: float) -> list[str]:
+    """The single strongest learned note for the hero payload.
+
+    The full pattern list stays on the profile learned endpoint; the
+    hero card gets one line, not a wall of text."""
+    ranked = sorted(
+        ((points, normalize_learned_note(note))
+         for points, note in (learned_parts or [])
+         if points >= min_points and note),
+        key=lambda p: -p[0])
+    notes: list[str] = []
+    for _points, note in ranked:
+        if note and note not in notes:
+            notes.append(note)
+        if len(notes) >= MAX_HERO_LEARNED_NOTES:
+            break
+    return notes
+
+
+def _reason_rank(reason: str) -> tuple[int, int]:
+    """Display priority: price/mess first, balance/cooldown warnings
+    next, rollover/budget after, nice-to-haves last."""
+    low = reason.lower()
+    if low.startswith("rs.") or low.startswith("mess is still there"):
+        return (0, 0)
+    if any(k in low for k in ("ate out last meal", "change from mess",
+                              "change —", "tight:", "unverified",
+                              "skipped once", "had this recently",
+                              "cooldown")):
+        return (1, 0)
+    if "saved rs." in low and "earlier this week" in low:
+        return (2, 0)                      # rollover
+    if "money is tight" in low or "fits comfortably" in low:
+        return (2, 1)                      # budget
+    return (3, 0)                          # special/saves/veg/light/…
+
+
+def clean_reasons(reasons, exclude=()) -> list[str]:
+    """Dedupe, drop learned notes (they live only in learned_notes),
+    order by importance, cap at MAX_REASONS."""
+    excluded = {normalize_learned_note(n) for n in (exclude or [])}
+    seen: set[str] = set()
+    kept: list[str] = []
+    for reason in reasons or []:
+        text = (reason or "").strip()
+        if not text or text in seen:
+            continue
+        if text.lower().startswith("learned:"):
+            continue
+        if normalize_learned_note(text) in excluded:
+            continue
+        seen.add(text)
+        kept.append(text)
+    kept.sort(key=_reason_rank)            # stable: keeps input order
+    return kept[:MAX_REASONS]
+
+
+def clean_decision_text(decision: dict) -> dict:
+    """Final payload hygiene for whichever ranking was applied:
+    learned_notes capped + single-prefixed, every option's reasons
+    deduped against them and capped."""
+    notes: list[str] = []
+    for note in decision.get("learned_notes", []) or []:
+        text = normalize_learned_note(note)
+        if text and text not in notes:
+            notes.append(text)
+    decision["learned_notes"] = notes[:MAX_HERO_LEARNED_NOTES]
+    options = ([decision["recommendation"]]
+               if decision.get("recommendation") else []) \
+        + decision.get("alternatives", [])
+    for option in options:
+        option["reasons"] = clean_reasons(
+            option.get("reasons", []), exclude=decision["learned_notes"])
+    return decision
+
+
 def diversify_alternatives(ordered: list[dict], hero: dict | None) -> list[dict]:
     """Max 2 alternatives per shop; mess always present when it is an
     allowed candidate and not the hero; cheapest outside option always
@@ -237,7 +328,7 @@ def diversify_alternatives(ordered: list[dict], hero: dict | None) -> list[dict]
 
 def _public_copy(option: dict) -> dict:
     out = {k: v for k, v in option.items() if not k.startswith("_")}
-    out["reasons"] = list(option.get("reasons", []))
+    out["reasons"] = clean_reasons(option.get("reasons", []))
     return out
 
 
@@ -268,18 +359,17 @@ def _finish_hero(decision: dict, hero_pool_option: dict) -> None:
     hero's own learned contributions (engine strips these from the
     public fallback options; the pool copies retain them)."""
     from .engine import LEARNED_NOTE_MIN
-    notes = []
-    for points, note in hero_pool_option.get("_learned_parts", []):
-        if points >= LEARNED_NOTE_MIN and note and note not in notes:
-            notes.append(note)
-    decision["learned_notes"] = notes
+    # Learned notes live only in learned_notes — never duplicated
+    # into hero reasons (the frontend renders both).
+    decision["learned_notes"] = hero_learned_notes(
+        hero_pool_option.get("_learned_parts", []), LEARNED_NOTE_MIN)
     hero = decision["recommendation"]
-    for note in notes:
-        if note not in hero["reasons"]:
-            hero["reasons"].append(note)
     rollover = decision.pop("_rollover_note", None)
-    if rollover and rollover not in hero["reasons"]:
-        hero["reasons"].append(rollover)
+    reasons = list(hero.get("reasons", []))
+    if rollover and rollover not in reasons:
+        reasons.append(rollover)
+    hero["reasons"] = clean_reasons(
+        reasons, exclude=decision["learned_notes"])
 
 
 def apply_ranking(decision: dict, pool: list[dict], validated: dict,
@@ -326,6 +416,7 @@ def apply_ranking(decision: dict, pool: list[dict], validated: dict,
     decision["mess_note"] = mess_note
     _fix_mess_reasons(decision, pool)
     _finish_hero(decision, hero_pool)
+    clean_decision_text(decision)
     decision.setdefault("trace", []).append(
         "AI ranker ordered the guardrail-approved candidates"
         + (" (cached ranking)" if from_cache else "")
@@ -342,6 +433,7 @@ def apply_fallback(decision: dict, why: str) -> dict:
     decision["ai_reasons"] = {}
     decision["mess_note"] = None
     decision.pop("_rollover_note", None)
+    clean_decision_text(decision)
     decision.setdefault("trace", []).append(
         f"Deterministic fallback ranking used ({why}).")
     return decision

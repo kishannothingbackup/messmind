@@ -64,7 +64,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from .ranking import diversify_alternatives
+from .ranking import (clean_reasons, diversify_alternatives,
+                      hero_learned_notes)
 
 # Meal windows as (open minute, close minute). Outside these, the engine
 # decides for the next upcoming meal and says so.
@@ -856,14 +857,18 @@ def decide(snapshot: dict) -> dict:
 
     # Surface why learning mattered, but only when it actually moved
     # the winner: a positive contribution of >= LEARNED_NOTE_MIN.
+    # The note lives only in learned_notes (capped at one for the
+    # hero payload) — never duplicated into reasons, which the
+    # frontend renders alongside it.
     learned_notes: list[str] = []
     if recommendation is not None:
-        for points, note in recommendation.get("_learned_parts", []):
-            if points >= LEARNED_NOTE_MIN and note and note not in learned_notes:
-                learned_notes.append(note)
-        recommendation["reasons"].extend(learned_notes)
+        learned_notes = hero_learned_notes(
+            recommendation.get("_learned_parts", []), LEARNED_NOTE_MIN)
         if rollover_note:
             recommendation["reasons"].append(rollover_note)
+    for option in ([recommendation] if recommendation else []) + alternatives:
+        option["reasons"] = clean_reasons(
+            option.get("reasons", []), exclude=learned_notes)
     # Internal pool copies keep the score/learned parts so the API
     # layer can re-derive hero notes if the LLM reorders; the public
     # options never expose underscore fields. The API layer pops the

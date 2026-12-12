@@ -172,7 +172,9 @@ def test_engine_learned_fast_flips_pick_and_notes_it():
     d = decide(_two_shop_snapshot([pattern]))
     assert d["recommendation"]["shop_id"] == "quick_place"
     assert d["learned_notes"] == [pattern["note"]]
-    assert pattern["note"] in d["recommendation"]["reasons"]
+    # Learned notes live only in learned_notes — never duplicated
+    # into reasons (frontend renders both).
+    assert pattern["note"] not in d["recommendation"]["reasons"]
     assert "_learned_parts" not in d["recommendation"]
     assert all("_learned_parts" not in a for a in d["alternatives"])
 

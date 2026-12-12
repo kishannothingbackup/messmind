@@ -50,7 +50,11 @@ def test_healthy_pool_outside_headlines_mess_is_fallback():
     rec = d["recommendation"]
     assert rec["type"] == "outside"
     assert rec["landed_cost"] <= 0.7 * d["group"]["cap"]
-    assert any("Fits comfortably" in r for r in rec["reasons"])
+    # Reasons are capped at 3 by importance (price, warnings,
+    # rollover/budget) — the budget line survives, filler drops.
+    assert len(rec["reasons"]) <= 3
+    assert any("budget is bigger" in r or "Fits comfortably" in r
+               for r in rec["reasons"])
     mess = _mess_option(d)
     assert mess is not None and mess["score"] == 65.0
     assert any("still there at Rs.0" in r for r in mess["reasons"])

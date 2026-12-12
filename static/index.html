@@ -224,15 +224,16 @@
   .hero::before{content:"";position:absolute;width:420px;height:420px;border-radius:50%;
     background:radial-gradient(circle,rgba(245,154,61,.32) 0,transparent 65%);top:-190px;right:-90px;pointer-events:none}
   .hero-main{position:relative;min-width:0}
-  .hero-eyebrow{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:.92rem;font-weight:800;color:var(--butter);margin-bottom:10px}
-  .hero-eyebrow .sep{color:var(--choco-muted);font-weight:700}
+  /* Eyebrow only appears for a picked day/meal ("not live"); the heading
+     above the card already names the meal, so live mode shows nothing. */
+  .hero-eyebrow{font-size:.92rem;font-weight:800;color:var(--butter);margin-bottom:10px}
   .hero h2{font-weight:900;font-size:clamp(1.95rem,3.8vw,2.95rem);line-height:1.07;letter-spacing:-.015em;margin:0 0 8px}
   .hero .shop{font-size:1.05rem;font-weight:900;color:var(--orange);margin:0 0 8px}
-  .hero .explain{color:var(--choco-muted);font-size:.92rem;line-height:1.45;margin:0 0 12px;max-width:36rem;font-weight:600}
-  .hero .learned{color:var(--butter);font-size:.86rem;line-height:1.5;margin:-4px 0 14px;max-width:36rem;font-weight:800}
+  .hero .explain{color:var(--choco-muted);font-size:.94rem;line-height:1.45;margin:0 0 10px;max-width:34rem;font-weight:600}
+  .hero .learned{color:var(--butter);font-size:.88rem;line-height:1.45;margin:0 0 12px;max-width:34rem;font-weight:800}
   .hero .learned::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;
     background:var(--mint);margin-right:8px;box-shadow:inset 0 -2px 0 rgba(0,0,0,.2)}
-  .reasons{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+  .reasons{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
   .reasons span{background:rgba(255,243,226,.13);box-shadow:inset 0 1px 0 rgba(255,255,255,.22);
     border-radius:999px;padding:7px 14px;font-size:.84rem;font-weight:800}
   .hero-actions{display:flex;flex-wrap:wrap;gap:12px}
@@ -282,7 +283,7 @@
     .price-card{bottom:-18px;padding:9px 16px;gap:14px}
     .price-card .amt{font-size:1.45rem}
     .hero-main{text-align:center}
-    .hero-eyebrow,.reasons,.hero-actions{justify-content:center}
+    .reasons,.hero-actions{justify-content:center}
     .hero .explain{margin-left:auto;margin-right:auto;font-size:.9rem}
     .hero-actions .btn{flex:1;padding:0 14px}
   }
@@ -327,6 +328,7 @@
   .alt .reasons{margin:12px 0 14px}
   .alt .reasons span{background:var(--surface2);color:var(--ink);box-shadow:none;font-size:.8rem;padding:6px 12px}
   .alt .pick{border:0;background:var(--butter);color:#4a2c05;border-radius:14px;padding:0 22px;font-weight:900;min-height:46px;box-shadow:var(--soft)}
+  .alt .alt-top + .pick{margin-top:12px}
   .alt .pick:hover{background:var(--orange)}
   .alt .pick:active{transform:scale(.975)}
   .empty{background:var(--surface2);border-radius:24px;padding:24px;color:var(--muted);line-height:1.65;font-weight:600}
@@ -601,7 +603,7 @@
     .price-card .meta{font-size:.84rem;line-height:1.4;min-width:0}
     .price-card .meta .note{font-size:.8rem}
     .hero-main{text-align:left}
-    .hero-eyebrow{justify-content:flex-start;font-size:.84rem;line-height:1.35;margin-bottom:6px}
+    .hero-eyebrow{font-size:.84rem;line-height:1.35;margin-bottom:6px}
     .hero h2{font-size:1.5rem;margin-bottom:3px}
     .hero .shop{font-size:.98rem;margin-bottom:6px}
     .hero .explain{font-size:.88rem;line-height:1.45;margin:0 0 10px}
@@ -785,7 +787,7 @@
 
     <article class="hero" id="heroCard" aria-live="polite">
       <div class="hero-main">
-        <div class="hero-eyebrow"><span id="heroEyebrow">Pick for this meal</span><span class="sep" id="heroWhen"></span></div>
+        <div class="hero-eyebrow hidden" id="heroEyebrow"></div>
         <h2 id="heroDish">Checking…</h2>
         <p class="shop" id="heroShop"></p>
         <p class="explain" id="heroExplain"></p>
@@ -943,21 +945,120 @@ function resetSkipped(){ state.skippedList = []; state.exhausted = false; }
 function isSkipped(o){
   return state.skippedList.some(function(s){ return keyOf(s) === keyOf(o); });
 }
-/* Hero card only: the price badge already carries price, travel mode and
-   availability, so drop chips that repeat those; keep tags like veg/light. */
-function heroChips(reasons){
-  return (reasons || []).filter(function(r){
-    var s = clean(r);
-    if (/unverified/i.test(s)) return false;
-    if (/\/head/i.test(s) || /^\s*\u20B9/.test(s)) return false;
-    return true;
-  });
+/* ---- keeping the pick readable: one short reason, no repeats ----
+   The backend can send the same point three ways (AI explanation, a
+   learned note, and reason chips), sometimes with a doubled "Learned:"
+   prefix. Everything below normalises that down before it renders. */
+function stripLearned(s){
+  return String(s == null ? "" : s).replace(/\s+/g, " ").trim()
+    .replace(/^(learned\s*:\s*)+/i, "");
 }
-/* One concise line: the full first sentence, never cut mid-thought. */
+function normText(s){
+  return stripLearned(clean(s)).toLowerCase()
+    .replace(/[^a-z0-9\u20B9\/ ]+/g, " ").replace(/\s+/g, " ").trim();
+}
+/* Same point said twice: identical once normalised, one containing the
+   other, or near-identical wording (token overlap). */
+function sameReason(a, b){
+  var x = normText(a), y = normText(b);
+  if (!x || !y) return false;
+  if (x === y) return true;
+  var shorter = x.length < y.length ? x : y;
+  var longer = x.length < y.length ? y : x;
+  if (shorter.length >= 18 && longer.indexOf(shorter) !== -1) return true;
+  var xt = x.split(" "), yt = y.split(" ");
+  if (xt.length < 4 || yt.length < 4) return false;
+  var seen = {}, shared = 0;
+  xt.forEach(function(t){ seen[t] = true; });
+  yt.forEach(function(t){ if (seen[t]){ shared++; delete seen[t]; } });
+  return shared / Math.max(xt.length, yt.length) >= 0.75;
+}
+/* Learned note, short form: no prefix (the label adds it once), evidence
+   counts compressed — "asked for quicker in 6 of 10 overall chats and
+   chose a place within 5 mins in 37 of 47 overall commits" becomes
+   "You ask for quicker (6/10 chats) and usually pick within 5 mins
+   (37/47 picks)". */
+function shortLearned(text){
+  var s = stripLearned(clean(text))
+    .replace(/\bin (\d+) of (\d+) (?:overall )?(chats|commits|picks|meals|skips|times)\b/gi,
+      function(m, a, b, noun){
+        return "(" + a + "/" + b + " " +
+          (/commits/i.test(noun) ? "picks" : noun.toLowerCase()) + ")";
+      })
+    .replace(/\bin (\d+) of (\d+) (?:overall )?((?:monday|tuesday|wednesday|thursday|friday|saturday|sunday) )?(lunches|dinners|breakfasts|days)\b/gi,
+      function(m, a, b, day, noun, offset, whole){
+        /* "fast Wednesday lunches in 5 of 6 Wednesday lunches" — the
+           scope is already named, so the count stands alone. */
+        var scope = ((day || "") + noun).trim().toLowerCase();
+        return whole.slice(0, offset).toLowerCase().indexOf(scope) !== -1
+          ? "(" + a + "/" + b + ")"
+          : "(" + a + "/" + b + " " + scope + ")";
+      })
+    .replace(/\boverall\s+/gi, "")
+    .replace(/^asked for\b/i, "you ask for")
+    .replace(/\bchose a place within\b/i, "usually pick within")
+    .replace(/\s+/g, " ").trim();
+  if (s) s = s.charAt(0).toUpperCase() + s.slice(1);
+  if (s && !/[.!?]$/.test(s)) s += ".";
+  return s;
+}
+/* A chip must be short enough to scan in a pill. Long reasons are cut at
+   a clause break when that keeps the point; otherwise they are dropped
+   rather than wrapping into a paragraph. */
+function shortChip(text){
+  var s = stripLearned(clean(text)).replace(/[.\s]+$/, "").trim();
+  if (/unverified/i.test(s)) return "availability unverified";
+  if (s.length <= 54) return s;
+  var cuts = [", so ", "; ", " \u2014 ", ", and ", ", "];
+  for (var i = 0; i < cuts.length; i++){
+    var at = s.indexOf(cuts[i]);
+    if (at >= 24 && at <= 54) return s.slice(0, at).trim();
+  }
+  return null;
+}
+/* Reason chips for a pick: at most `limit`, short, and never repeating
+   the price/walk badge, the explanation, the learned note, or each
+   other. Tags like veg/light survive; price and availability do not
+   (the card already shows both). */
+function reasonChips(reasons, exclude, limit){
+  var chips = [];
+  (reasons || []).forEach(function(r){
+    if (chips.length >= limit) return;
+    var s = clean(r).trim();
+    if (!s) return;
+    if (/unverified/i.test(s)) return;
+    if (/\/head/i.test(s) || /^\s*\u20B9/.test(s)) return;
+    if (/^\d+\s*min\b/i.test(s) || /already paid/i.test(s)) return;
+    var chip = shortChip(s);
+    if (!chip) return;
+    var dup = (exclude || []).concat(chips).some(function(other){
+      return sameReason(chip, other) || sameReason(s, other);
+    });
+    if (!dup) chips.push(chip);
+  });
+  return chips;
+}
+/* One short AI reason: first sentence, and if that still runs long, cut
+   at a trailing clause ("…at the hostel mess with zero travel time at
+   ₹0 a head" — the badge already says the walk and price). */
 function shortExplain(text){
   var s = clean(text || "").replace(/\s+/g, " ").trim();
   var m = s.match(/^.*?[.!?](?=\s|$)/);
   if (m) s = m[0];
+  if (s.length > 118){
+    var cuts = [" with ", " at \u20B9", ", and ", " \u2014 ", "; "];
+    var best = -1;
+    cuts.forEach(function(c){
+      var at = s.lastIndexOf(c, 118);
+      /* Cut nearest ~95 chars: two short lines, no trailing tail. */
+      if (at >= 55 && (best === -1 ||
+          Math.abs(at - 95) < Math.abs(best - 95))) best = at;
+    });
+    if (best !== -1) s = s.slice(0, best).replace(/[,;\s]+$/, "") + ".";
+  }
+  if (s.length > 140){
+    s = s.slice(0, 137).replace(/\s+\S*$/, "") + "\u2026";
+  }
   return s;
 }
 /* Explanation for a promoted alternative, composed from that option's own
@@ -1043,9 +1144,7 @@ function loadDecision(atISO){
   $("heroPrice").textContent = "\u2014";
   $("heroMeta").innerHTML = "";
   $("heroReasons").innerHTML = "";
-  $("heroEyebrow").textContent = state.at
-    ? "Showing " + atLabel(state.at) + " \u2014 not live" : "Pick for this meal";
-  $("heroWhen").textContent = "";
+  renderEyebrow();
   $("altsList").innerHTML = "";
   $("footNote").textContent = "";
   $("budgetStrip").innerHTML = "";
@@ -1102,9 +1201,8 @@ function applyData(d){
   renderAll();
   if (!state.greeted){
     state.greeted = true;
-    aiSay("For " + d.meal + ": " + d.recommendation.dish + " at " +
-      d.recommendation.shop_name + ", " + inr(d.recommendation.landed_cost) + " a head. " +
-      "Want it cheaper, or not feeling it? Just say so.");
+    /* The card above already names the pick and price — don't repeat it. */
+    aiSay("Want something cheaper, quicker, or different? Just say so.");
   }
   $("footNote").textContent = state.source === "live"
     ? "Prices are from the 8 CUSAT shops in the catalog. The hostel mess costs \u20B90 extra when it is serving."
@@ -1112,11 +1210,13 @@ function applyData(d){
 }
 
 /* ---------------- rendering ---------------- */
-function whenLabel(d){
-  var t = new Date(d.at);
-  var time = isNaN(t) ? "" : t.toLocaleTimeString("en-IN", {hour:"numeric", minute:"2-digit"});
-  var day = isNaN(t) ? "" : t.toLocaleDateString("en-IN", {weekday:"short", day:"numeric", month:"short"});
-  return (d.is_next_meal ? "Next meal · " : "") + cap(d.meal) + (day ? " · " + day + ", " + time : "");
+/* Only a picked day/meal gets an eyebrow, to mark it as not live. In live
+   mode the heading already says which meal this is. */
+function renderEyebrow(){
+  var el = $("heroEyebrow");
+  el.textContent = state.at
+    ? "Showing " + atLabel(state.at) + " \u2014 not live" : "";
+  el.classList.toggle("hidden", !state.at);
 }
 function renderAll(){ renderHero(false); renderBudget(); renderSquad(); renderAlts(); renderLogs(); }
 function renderHero(flash){
@@ -1130,9 +1230,7 @@ function renderHero(flash){
   $("greetingSub").textContent = inr(d.budget.money_left) + " left for " +
     d.budget.days_left + (d.budget.days_left === 1 ? " day" : " days") +
     " · " + inr(d.budget.meal_cap) + " cap for this meal";
-  $("heroEyebrow").textContent = state.at
-    ? "Showing " + atLabel(state.at) + " — not live" : "Pick for this meal";
-  $("heroWhen").textContent = whenLabel(d);
+  renderEyebrow();
   if (state.exhausted){
     /* Skipped everything that fits: list the skipped options in the card
        and let the user pick one back. No commit/skip, no price badge. */
@@ -1182,23 +1280,41 @@ function renderHero(flash){
     : altExplain(c, d.budget ? d.budget.meal_cap : null);
   $("heroExplain").textContent = explain;
   $("heroExplain").classList.toggle("hidden", !explain);
-  /* Learned notes describe why learning shaped the backend's pick, so they
-     follow the same rule as the explanation: only while that pick is shown. */
-  var notes = (d.recommendation && keyOf(c) === keyOf(d.recommendation) &&
-      Array.isArray(d.learned_notes))
-    ? d.learned_notes.filter(function(n){ return typeof n === "string" && n.trim(); })
-    : [];
-  $("heroLearned").textContent = notes.length
-    ? "Learned: " + notes.map(function(n){ return clean(n.trim()); }).join(" · ") : "";
-  $("heroLearned").classList.toggle("hidden", notes.length === 0);
-  var chips = heroChips(c.reasons);
+  /* One learned note, shown once. learned_notes describe why learning
+     shaped the backend's pick, so they only show while that pick is on
+     screen; a "Learned: …" reason on the shown dish counts too (the
+     backend sometimes sends it only there). Either way it is deduped
+     against the explanation and stripped of any doubled prefix. */
+  var notePool = [];
+  if (d.recommendation && keyOf(c) === keyOf(d.recommendation) &&
+      Array.isArray(d.learned_notes)){
+    notePool = notePool.concat(d.learned_notes);
+  }
+  (c.reasons || []).forEach(function(r){
+    if (/^\s*learned\s*:/i.test(String(r))) notePool.push(r);
+  });
+  var learned = "";
+  for (var ni = 0; ni < notePool.length; ni++){
+    var raw = notePool[ni];
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    if (explain && sameReason(raw, explain)) continue;
+    learned = shortLearned(raw);
+    if (learned) break;
+  }
+  $("heroLearned").textContent = learned ? "Learned: " + learned : "";
+  $("heroLearned").classList.toggle("hidden", !learned);
+  /* At most two short chips, and only one when the learned line is
+     showing — explanation + learned + one chip is the whole story. */
+  var chips = reasonChips(c.reasons,
+    [explain, learned].concat(notePool), learned ? 1 : 2);
   $("heroReasons").innerHTML = chips.map(function(r){
-    return "<span>" + esc(clean(r)) + "</span>"; }).join("");
+    return "<span>" + esc(r) + "</span>"; }).join("");
   $("heroReasons").classList.toggle("hidden", chips.length === 0);
   $("heroPrice").textContent = inr(c.landed_cost);
+  /* Price and walk only — the cap is already in the heading line and the
+     budget strip, so it does not repeat here. */
   $("heroMeta").innerHTML =
-    "<b>" + esc(c.travel_mins) + " min</b> " + esc(c.travel_mode || "") + "<br />" +
-    "cap <b>" + inr(d.budget.meal_cap) + "</b> a head" +
+    "<b>" + esc(c.travel_mins) + " min</b> " + esc(c.travel_mode || "") +
     (c.tight ? "<br /><span class=\"note\">tight on time</span>" : "") +
     (c.unverified ? "<br /><span class=\"note\">availability unverified</span>" : "");
   var btn = $("commitBtn");
@@ -1399,11 +1515,21 @@ function renderAlts(){
     return;
   }
   box.innerHTML = state.alternatives.map(function(a, i){
+    /* Same rules as the hero: at most two short chips, nothing that
+       repeats the shop, walk or price already on the card. Availability
+       moves into the shop line so dropping its chip loses nothing. */
+    var chips = reasonChips(a.reasons, [a.dish, a.shop_name], 2);
+    var shopLine = esc(a.shop_name) + " · " + esc(a.travel_mins) + " min " +
+      esc(a.travel_mode || "") +
+      (a.tight ? " · tight on time" : "") +
+      (a.unverified ? " · availability unverified" : "");
     return "<article class=\"alt\"><span class=\"alt-thumb t" + (i % 4) + "\" aria-hidden=\"true\"></span><div class=\"alt-body\"><div class=\"alt-top\"><div><h4>" + esc(a.dish) + "</h4>" +
-      "<p class=\"shop\">" + esc(a.shop_name) + " · " + esc(a.travel_mins) + " min " + esc(a.travel_mode || "") + "</p></div>" +
+      "<p class=\"shop\">" + shopLine + "</p></div>" +
       "<div class=\"price\">" + inr(a.landed_cost) + "<small>per head</small></div></div>" +
-      "<div class=\"reasons\">" + (a.reasons || []).map(function(r){
-        return "<span>" + esc(clean(r)) + "</span>"; }).join("") + "</div>" +
+      (chips.length
+        ? "<div class=\"reasons\">" + chips.map(function(r){
+            return "<span>" + esc(r) + "</span>"; }).join("") + "</div>"
+        : "") +
       "<button class=\"pick\" type=\"button\" data-alt=\"" + i + "\">Make this the pick</button></div></article>";
   }).join("");
   box.querySelectorAll("[data-alt]").forEach(function(btn){
@@ -2126,7 +2252,16 @@ function evidenceLabel(evidence){
 }
 function renderLearned(d){
   disarmReset();
-  var patterns = Array.isArray(d.patterns) ? d.patterns : [];
+  /* Drop repeated patterns before rendering — the same note under the
+     same scope should only ever appear once. */
+  var patterns = [];
+  (Array.isArray(d.patterns) ? d.patterns : []).forEach(function(p){
+    var dup = patterns.some(function(q){
+      return sameReason(p.note || "", q.note || "") &&
+        normText(p.scope_label || "") === normText(q.scope_label || "");
+    });
+    if (!dup) patterns.push(p);
+  });
   var html = "<section class=\"card\" aria-labelledby=\"learnedTitle\">" +
     "<h3 id=\"learnedTitle\">What MessMind has learned</h3>" +
     "<p class=\"lede\">Patterns picked up from your commits, skips and chat requests — " +
@@ -2137,10 +2272,14 @@ function renderLearned(d){
       : "") + "</p>";
   if (patterns.length){
     html += "<div class=\"learned-rows\">" + patterns.map(function(p){
+      var note = stripLearned(clean(p.note || ""));
       var evidence = evidenceLabel(p.evidence);
+      /* Evidence already spelled out inside the note does not repeat
+         as a chip beside it. */
+      if (evidence && sameReason(evidence, note)) evidence = "";
       return "<div class=\"learned-row\">" +
         (p.scope_label ? "<span class=\"scope\">" + esc(clean(p.scope_label)) + "</span>" : "") +
-        "<span class=\"note\">" + esc(clean(p.note || "")) + "</span>" +
+        "<span class=\"note\">" + esc(note) + "</span>" +
         (evidence ? "<span class=\"evidence\">" + esc(evidence) + "</span>" : "") +
         "</div>";
     }).join("") + "</div>";
@@ -2148,8 +2287,11 @@ function renderLearned(d){
     html += "<p class=\"learned-empty\">Nothing learned yet — commit picks, skip what you " +
       "don&rsquo;t like, and tell the chat what you need; patterns show up here.</p>";
   }
-  if (d.memory_report){
-    html += "<div class=\"memory-report\"><p class=\"quote\">" + esc(clean(d.memory_report)) + "</p>" +
+  var reportRepeats = d.memory_report && patterns.some(function(p){
+    return sameReason(d.memory_report, p.note || "");
+  });
+  if (d.memory_report && !reportRepeats){
+    html += "<div class=\"memory-report\"><p class=\"quote\">" + esc(stripLearned(clean(d.memory_report))) + "</p>" +
       (d.memory_updated_at
         ? "<p class=\"when\">Memory report · updated " + esc(fmtDateTime(d.memory_updated_at)) + "</p>"
         : "<p class=\"when\">Memory report</p>") + "</div>";
